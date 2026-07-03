@@ -3148,14 +3148,14 @@ fi
 print_header "14. CONFIGURANDO CRONJOBS"
 
 cat > /tmp/crontab_cgnat << 'CRON'
-*/10 * * * * root /usr/local/bin/limpamemoria.sh >> /var/log/limpamemoria.log 2>&1
+*/10 * * * * /usr/local/bin/limpamemoria.sh >> /var/log/limpamemoria.log 2>&1
 0 2 * * * /usr/local/bin/backup_cgnat.sh >> /var/log/cgnat/backup.log 2>&1
 */2 * * * * /usr/local/bin/sync_mkauth.sh >> /var/log/cgnat/sync_mkauth.log 2>&1
 25 0 25 * * /usr/local/bin/create_cgnat_partition.sh >> /var/log/cgnat/partition_create.log 2>&1
 0 8 * * * /usr/local/bin/monitor_disco.sh >> /var/log/cgnat/disco.log 2>&1
 */5 * * * * /usr/local/bin/clean_shm.sh >> /var/log/cgnat/shm_clean.log 2>&1
 */5 * * * * /usr/local/bin/sync_ipv6_cisco.sh >> /var/log/cgnat/sync_ipv6.log 2>&1
-0 */6 * * * /usr/local/bin/check_space.sh"
+0 */6 * * * /usr/local/bin/check_space.sh
 0 8 * * * /usr/local/bin/check_space.sh --resumo
 CRON
 
