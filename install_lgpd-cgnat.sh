@@ -3148,7 +3148,7 @@ fi
 print_header "14. CONFIGURANDO CRONJOBS"
 
 cat > /tmp/crontab_cgnat << 'CRON'
-*/10 * * * * /usr/local/bin/limpamemoria.sh >> /var/log/limpamemoria.log 2>&1
+*/10 * * * * /usr/local/bin/limpamemoria.sh >> /var/log/memoria.log 2>&1
 0 2 * * * /usr/local/bin/backup_cgnat.sh >> /var/log/cgnat/backup.log 2>&1
 */2 * * * * /usr/local/bin/sync_mkauth.sh >> /var/log/cgnat/sync_mkauth.log 2>&1
 25 0 25 * * /usr/local/bin/create_cgnat_partition.sh >> /var/log/cgnat/partition_create.log 2>&1
