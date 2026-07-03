@@ -3148,6 +3148,7 @@ fi
 print_header "14. CONFIGURANDO CRONJOBS"
 
 cat > /tmp/crontab_cgnat << 'CRON'
+*/10 * * * * root /usr/local/bin/limpamemoria.sh >> /var/log/limpamemoria.log 2>&1
 0 2 * * * /usr/local/bin/backup_cgnat.sh >> /var/log/cgnat/backup.log 2>&1
 */2 * * * * /usr/local/bin/sync_mkauth.sh >> /var/log/cgnat/sync_mkauth.log 2>&1
 25 0 25 * * /usr/local/bin/create_cgnat_partition.sh >> /var/log/cgnat/partition_create.log 2>&1
@@ -3226,6 +3227,202 @@ done
 log "Backup finalizado"
 BACKUP
 chmod +x /usr/local/bin/backup_cgnat.sh
+
+# Script de Limpeza de Memoria RAM
+cat > /usr/local/bin/limpamemoria.sh << 'LIMPAMEMORIA'
+#!/bin/sh
+#
+# ==============================================================================
+#  LIMPEZA INTELIGENTE DE MEMÓRIA
+# ------------------------------------------------------------------------------
+#  Compatível:
+#      Debian 10
+#      Debian 11
+#      Debian 12
+#      Debian 13
+#
+#  Recursos:
+#      • Usa MemAvailable (kernels modernos)
+#      • Log completo
+#      • Evita limpar mais de 1 vez por hora
+#      • Só reinicia a swap se realmente estiver em uso
+#      • Compatível com /bin/sh
+# ==============================================================================
+
+#############################
+# CONFIGURAÇÃO
+#############################
+
+# Limite de utilização (%)
+PERCENT=70
+
+# Intervalo mínimo entre limpezas (1 hora)
+MIN_INTERVAL=3600
+
+LOG="/var/log/memoria.log"
+
+LOCKFILE="/tmp/.limpamemoria.last"
+
+#############################
+
+DATA=$(date '+%Y-%m-%d %H:%M:%S')
+AGORA=$(date +%s)
+
+#############################
+# FUNÇÃO DE LOG
+#############################
+
+log()
+{
+    echo "$DATA - $1" >> "$LOG"
+    logger -t limpamemoria "$1"
+}
+
+#############################
+# MEMÓRIA
+#############################
+
+MEMTOTAL=$(awk '/MemTotal:/ {print $2}' /proc/meminfo)
+
+MEMAVAILABLE=$(awk '/MemAvailable:/ {print $2}' /proc/meminfo)
+
+# Compatibilidade para kernels antigos
+if [ -z "$MEMAVAILABLE" ]; then
+    MEMAVAILABLE=$(awk '/MemFree:/ {print $2}' /proc/meminfo)
+fi
+
+MEMUSADA=$((MEMTOTAL - MEMAVAILABLE))
+
+USO=$((MEMUSADA * 100 / MEMTOTAL))
+
+#############################
+
+echo
+echo "========================================================="
+echo "$DATA"
+echo "Uso de memória: ${USO}%"
+
+#############################
+# ABAIXO DO LIMITE
+#############################
+
+if [ "$USO" -lt "$PERCENT" ]; then
+
+    log "Uso ${USO}% - abaixo do limite (${PERCENT}%)."
+
+    echo "Nenhuma limpeza necessária."
+    echo "========================================================="
+    exit 0
+
+fi
+
+#############################
+# EVITA LIMPEZAS SEGUIDAS
+#############################
+
+if [ -f "$LOCKFILE" ]; then
+
+    LAST=$(cat "$LOCKFILE")
+
+    DIFF=$((AGORA - LAST))
+
+    if [ "$DIFF" -lt "$MIN_INTERVAL" ]; then
+
+        REST=$((MIN_INTERVAL - DIFF))
+
+        log "Uso ${USO}% - limpeza ignorada. Última limpeza há ${DIFF}s."
+
+        echo
+        echo "Cache já foi limpo recentemente."
+        echo "Faltam ${REST}s para permitir nova limpeza."
+        echo
+        echo "========================================================="
+
+        exit 0
+
+    fi
+
+fi
+
+#############################
+# INÍCIO DA LIMPEZA
+#############################
+
+ANTES=$(free -m | awk '/Mem:/ {print $3" MB usados de "$2" MB"}')
+
+log "Uso ${USO}% - iniciando limpeza."
+
+echo
+echo "Limpando cache..."
+
+sync
+
+echo 3 > /proc/sys/vm/drop_caches
+
+#############################
+# SWAP
+#############################
+
+SWAPUSED=$(free | awk '/Swap:/ {print $3}')
+
+if [ "$SWAPUSED" -gt 0 ]; then
+
+    log "Swap em uso (${SWAPUSED} KB). Reinicializando."
+
+    swapoff -a
+    swapon -a
+
+else
+
+    log "Swap não está em uso."
+
+fi
+
+#############################
+
+date +%s > "$LOCKFILE"
+
+sleep 2
+
+#############################
+# RELEITURA
+#############################
+
+MEMAVAILABLE2=$(awk '/MemAvailable:/ {print $2}' /proc/meminfo)
+
+if [ -z "$MEMAVAILABLE2" ]; then
+    MEMAVAILABLE2=$(awk '/MemFree:/ {print $2}' /proc/meminfo)
+fi
+
+MEMUSADA2=$((MEMTOTAL - MEMAVAILABLE2))
+
+USO2=$((MEMUSADA2 * 100 / MEMTOTAL))
+
+DEPOIS=$(free -m | awk '/Mem:/ {print $3" MB usados de "$2" MB"}')
+
+#############################
+# LOG
+#############################
+
+log "Limpeza concluída."
+log "Antes : ${USO}% (${ANTES})"
+log "Depois: ${USO2}% (${DEPOIS})"
+
+#############################
+
+echo
+echo "Antes : $ANTES"
+echo "Depois: $DEPOIS"
+
+echo
+free -h
+
+echo
+echo "========================================================="
+
+exit 0
+LIMPAMEMORIA
+chmod +x /usr/local/bin/limpamemoria.sh
 
 # Script de Monitoramento de Disco
 cat > /usr/local/bin/monitor_disco.sh << 'MONITOR'
