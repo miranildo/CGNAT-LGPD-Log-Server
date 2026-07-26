@@ -3067,7 +3067,7 @@ ADMIN_PHP
 print_success "TODOS os arquivos PHP criados com sucesso!"
 
 # ============================================================
-# 13. CONFIGURAR RSYSLOG (CORRIGIDO - SEM IMUDPServerTimeStamp)
+# 13. CONFIGURAR RSYSLOG (CORRIGIDO - COM RESTART)
 # ============================================================
 print_header "13. CONFIGURANDO RSYSLOG"
 
@@ -3075,9 +3075,7 @@ print_header "13. CONFIGURANDO RSYSLOG"
 mkfifo /var/run/cgnat.pipe 2>/dev/null || true
 chmod 666 /var/run/cgnat.pipe 2>/dev/null || true
 
-# ============================================================
-# CORREÇÃO: Removido IMUDPServerTimeStamp (não existe mais)
-# ============================================================
+# Configurar rsyslog
 cat > /etc/rsyslog.d/99-cgnat.conf << 'RSYSLOG'
 $MaxMessageSize 64k
 $MainMsgQueueSize 5000
@@ -3096,23 +3094,17 @@ if $msg contains 'NAT-6-LOG_TRANSLATION' then {
 }
 RSYSLOG
 
-# Remover qualquer diretório /dev/shm/cgnat_logs
+# Remover /dev/shm/cgnat_logs
 rm -rf /dev/shm/cgnat_logs 2>/dev/null
 
-# Desabilitar serviço de RAM disk
-systemctl disable cgnat-ramdisk.service 2>/dev/null || true
-systemctl stop cgnat-ramdisk.service 2>/dev/null || true
-rm -f /etc/systemd/system/cgnat-ramdisk.service 2>/dev/null
-
 # ============================================================
-# CORREÇÃO: LOGROTATE PARA DEBIAN 13 (SEM syslog E adm)
+# LOGROTATE CORRIGIDO (USANDO RESTART EM VEZ DE RELOAD)
 # ============================================================
-# Verificar qual usuário existe no sistema
+# Verificar qual usuário existe
 if id syslog >/dev/null 2>&1; then
     LOG_OWNER="syslog"
 else
     LOG_OWNER="root"
-    print_info "Usuário syslog não encontrado, usando root"
 fi
 
 cat > /etc/logrotate.d/cgnat << EOF
@@ -3126,7 +3118,8 @@ cat > /etc/logrotate.d/cgnat << EOF
     create 640 ${LOG_OWNER} ${LOG_OWNER}
     sharedscripts
     postrotate
-        systemctl reload rsyslog >/dev/null 2>&1 || true
+        # RESTART em vez de RELOAD (funciona no Debian 13)
+        systemctl restart rsyslog >/dev/null 2>&1 || true
     endscript
 }
 EOF
@@ -3139,15 +3132,15 @@ touch /var/log/cgnat/raw.log
 chown ${LOG_OWNER}:${LOG_OWNER} /var/log/cgnat/raw.log
 chmod 640 /var/log/cgnat/raw.log
 
-print_success "Logrotate configurado (usuário: ${LOG_OWNER})"
+print_success "Logrotate configurado com restart (usuário: ${LOG_OWNER})"
 
 # Reiniciar rsyslog
 systemctl restart rsyslog 2>/dev/null || true
 
-# Verificar se o rsyslog está rodando sem erros
+# Verificar se o rsyslog está rodando
 sleep 2
 if systemctl is-active --quiet rsyslog; then
-    print_success "Rsyslog configurado (raw.log no DISCO + logrotate)"
+    print_success "Rsyslog configurado (raw.log no DISCO + logrotate com restart)"
 else
     print_warning "Rsyslog não está rodando. Verifique: systemctl status rsyslog"
 fi
