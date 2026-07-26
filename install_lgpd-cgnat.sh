@@ -3110,7 +3110,7 @@ fi
 cat > /etc/logrotate.d/cgnat << EOF
 /var/log/cgnat/*.log {
     daily
-    rotate 7
+    rotate 2
     compress
     delaycompress
     missingok
