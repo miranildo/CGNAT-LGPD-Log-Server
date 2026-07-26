@@ -4722,8 +4722,15 @@ EOF
 chmod 440 /etc/sudoers.d/monitor
 print_success "Permissões do usuário monitor configuradas (sudo sem senha)"
 
-# 2. Configurar .bashrc do monitor (com sleep de 5 segundos)
+# 2. Configurar .bashrc do monitor (vazio - SEM monitor)
 cat > /home/monitor/.bashrc << 'EOF'
+# ~/.bashrc - shell normal
+EOF
+chown monitor:monitor /home/monitor/.bashrc
+print_success ".bashrc do monitor configurado (sleep 5s)"
+
+# 2.1 Configurar .bashrc.bak do monitor (com sleep de 5 segundos)
+cat > /home/monitor/.bashrc.bak << 'EOF'
 # ============================================================
 # INICIAR MONITOR CGNAT AUTOMATICAMENTE (SLEEP 5s)
 # ============================================================
@@ -4735,8 +4742,8 @@ if [ -f /usr/local/bin/monitor_cgnat.sh ]; then
 fi
 EOF
 
-chown monitor:monitor /home/monitor/.bashrc
-print_success ".bashrc do monitor configurado (sleep 5s)"
+chown monitor:monitor /home/monitor/.bashrc.bak
+print_success ".bashrc.bak do monitor configurado (sleep 5s)"
 
 # 3. Configurar login automático no tty1
 mkdir -p /etc/systemd/system/getty@tty1.service.d/
