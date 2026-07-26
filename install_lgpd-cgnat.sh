@@ -3104,8 +3104,18 @@ systemctl disable cgnat-ramdisk.service 2>/dev/null || true
 systemctl stop cgnat-ramdisk.service 2>/dev/null || true
 rm -f /etc/systemd/system/cgnat-ramdisk.service 2>/dev/null
 
-# Configurar logrotate
-cat > /etc/logrotate.d/cgnat << 'EOF'
+# ============================================================
+# CORREÇÃO: LOGROTATE PARA DEBIAN 13 (SEM syslog E adm)
+# ============================================================
+# Verificar qual usuário existe no sistema
+if id syslog >/dev/null 2>&1; then
+    LOG_OWNER="syslog"
+else
+    LOG_OWNER="root"
+    print_info "Usuário syslog não encontrado, usando root"
+fi
+
+cat > /etc/logrotate.d/cgnat << EOF
 /var/log/cgnat/*.log {
     daily
     rotate 7
@@ -3113,7 +3123,7 @@ cat > /etc/logrotate.d/cgnat << 'EOF'
     delaycompress
     missingok
     notifempty
-    create 640 syslog adm
+    create 640 ${LOG_OWNER} ${LOG_OWNER}
     sharedscripts
     postrotate
         systemctl reload rsyslog >/dev/null 2>&1 || true
@@ -3121,14 +3131,15 @@ cat > /etc/logrotate.d/cgnat << 'EOF'
 }
 EOF
 
+# Forçar rotação inicial
+logrotate -f /etc/logrotate.d/cgnat 2>/dev/null || true
+
 # Criar raw.log com permissões corretas
 touch /var/log/cgnat/raw.log
-if getent group adm >/dev/null 2>&1; then
-    chown syslog:adm /var/log/cgnat/raw.log 2>/dev/null || chown root:adm /var/log/cgnat/raw.log
-else
-    chown syslog:syslog /var/log/cgnat/raw.log 2>/dev/null || chown root:root /var/log/cgnat/raw.log
-fi
+chown ${LOG_OWNER}:${LOG_OWNER} /var/log/cgnat/raw.log
 chmod 640 /var/log/cgnat/raw.log
+
+print_success "Logrotate configurado (usuário: ${LOG_OWNER})"
 
 # Reiniciar rsyslog
 systemctl restart rsyslog 2>/dev/null || true
@@ -3136,7 +3147,7 @@ systemctl restart rsyslog 2>/dev/null || true
 # Verificar se o rsyslog está rodando sem erros
 sleep 2
 if systemctl is-active --quiet rsyslog; then
-    print_success "Rsyslog configurado (raw.log no DISCO)"
+    print_success "Rsyslog configurado (raw.log no DISCO + logrotate)"
 else
     print_warning "Rsyslog não está rodando. Verifique: systemctl status rsyslog"
 fi
