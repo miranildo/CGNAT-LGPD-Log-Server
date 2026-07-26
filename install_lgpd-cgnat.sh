@@ -3905,13 +3905,13 @@ show_dashboard() {
 
     # COLETA DE LOGS
     echo -e "${CYAN}🔹 COLETA DE LOGS:${NC}"
-    TOTAL=$(sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM cgnat_logs;" 2>/dev/null | xargs)
-    HOJE=$(sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM cgnat_logs WHERE DATE(data_hora) = CURRENT_DATE;" 2>/dev/null | xargs)
+    # TOTAL=$(sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM cgnat_logs;" 2>/dev/null | xargs)
+    # HOJE=$(sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM cgnat_logs WHERE DATE(data_hora) = CURRENT_DATE;" 2>/dev/null | xargs)
     ULTIMO_5MIN=$(sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM cgnat_logs WHERE data_hora > NOW() - INTERVAL '5 minutes';" 2>/dev/null | xargs)
     ULTIMO_LOG=$(sudo -u postgres psql -d cgnat_logs -t -c "SELECT MAX(data_hora) FROM cgnat_logs;" 2>/dev/null | xargs)
     
-    echo -e "  ${MAGENTA}📊${NC} Total: ${BOLD}${TOTAL:-0}${NC}"
-    echo -e "  ${MAGENTA}📊${NC} Hoje: ${BOLD}${HOJE:-0}${NC}"
+    # echo -e "  ${MAGENTA}📊${NC} Total: ${BOLD}${TOTAL:-0}${NC}"
+    # echo -e "  ${MAGENTA}📊${NC} Hoje: ${BOLD}${HOJE:-0}${NC}"
     echo -e "  ${MAGENTA}📊${NC} Últimos 5 min: ${BOLD}${ULTIMO_5MIN:-0}${NC}"
     [ ! -z "$ULTIMO_LOG" ] && echo -e "  ${MAGENTA}🕐${NC} Último: ${ULTIMO_LOG}"
     echo ""
@@ -4722,16 +4722,8 @@ EOF
 chmod 440 /etc/sudoers.d/monitor
 print_success "Permissões do usuário monitor configuradas (sudo sem senha)"
 
-# 2. Configurar .bashrc do monitor (vazio - SEM monitor)
+# 2. Configurar .bashrc do monitor (com sleep de 5 segundos)
 cat > /home/monitor/.bashrc << 'EOF'
-# ~/.bashrc - shell normal
-EOF
-
-chown monitor:monitor /home/monitor/.bashrc
-print_success ".bashrc do monitor configurado (sleep 5s)"
-
-# 2.1 Configurar .bashrc.bak do monitor (com sleep de 5 segundos)
-cat > /home/monitor/.bashrc.bak << 'EOF'
 # ============================================================
 # INICIAR MONITOR CGNAT AUTOMATICAMENTE (SLEEP 5s)
 # ============================================================
@@ -4743,8 +4735,8 @@ if [ -f /usr/local/bin/monitor_cgnat.sh ]; then
 fi
 EOF
 
-chown monitor:monitor /home/monitor/.bashrc.bak
-print_success ".bashrc.bak do monitor configurado (sleep 5s)"
+chown monitor:monitor /home/monitor/.bashrc
+print_success ".bashrc do monitor configurado (sleep 5s)"
 
 # 3. Configurar login automático no tty1
 mkdir -p /etc/systemd/system/getty@tty1.service.d/
