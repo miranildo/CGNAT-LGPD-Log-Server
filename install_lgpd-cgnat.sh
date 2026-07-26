@@ -4726,6 +4726,7 @@ print_success "Permissões do usuário monitor configuradas (sudo sem senha)"
 cat > /home/monitor/.bashrc << 'EOF'
 # ~/.bashrc - shell normal
 EOF
+
 chown monitor:monitor /home/monitor/.bashrc
 print_success ".bashrc do monitor configurado (sleep 5s)"
 
