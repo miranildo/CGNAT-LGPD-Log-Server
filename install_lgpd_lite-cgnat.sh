@@ -39,19 +39,19 @@ check_root() {
 # ============================================================
 # CONFIGURAÇÕES
 # ============================================================
-DB_PASS_CGNAT="Abc@00000000"
-DB_PASS_PARSER="Abc@00000000"
-MK_AUTH_IP="172.31.254.2"
+DB_PASS_CGNAT="Wbt@07717125"
+DB_PASS_PARSER="Wbt@07717125"
+MK_AUTH_IP="172.31.255.2"
 MK_AUTH_USER="root"
-MK_AUTH_PASS="000000000@Abcd"
+MK_AUTH_PASS="25077171@Mlss"
 MK_AUTH_DB_PASS="vertrigo"
 MK_AUTH_DB_TABLE="mkradius"
-CISCO_IP="192.168.100.1"
+CISCO_IP="190.196.243.250"
 CISCO_USER="admin"
-CISCO_PASS="Abc00000"
+CISCO_PASS="Wbt077171"
 TIMEZONE="America/Recife"
-TEL_TOKEN="SEU_TOKEN_TELEGRAM"
-TEL_CHAT_ID="SEU_ID_TELEGRAM"
+TEL_TOKEN="8770565011:AAFoGTqjtVb06WFyCvBG-jF_9DDuNSapGik"
+TEL_CHAT_ID="-1003792217019"
 TEL_ENVIO="SIM"
 MAX_TENTATIVAS="3"
 
@@ -2147,7 +2147,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && (isset($_GET['ip_publico']) || isset
     $_SERVER['REQUEST_METHOD'] = 'POST';
 }
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && !isset($_POST['acao_particao'])) {
     $ip_publico = trim($_POST['ip_publico'] ?? '');
     $porta = trim($_POST['porta'] ?? '');
     $ipv6_busca = trim($_POST['ipv6_busca'] ?? '');
@@ -2396,6 +2396,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 include 'menu.php';
+$msg_particao = '';
+if (($_SESSION['perfil'] ?? '') === 'admin' && isset($_POST['acao_particao'], $_POST['mes_particao'])) {
+    $acao_p = $_POST['acao_particao'] === 'restaurar' ? 'restaurar' : 'remover';
+    $mes_p = preg_replace('/[^0-9_]/', '', $_POST['mes_particao']);
+    $msg_particao = trim((string)shell_exec("sudo /usr/local/bin/gerenciar_particao_web.sh " . escapeshellarg($acao_p) . " " . escapeshellarg($mes_p) . " 2>&1"));
+}
+$arquivos_mensais = glob('/backup/cgnat/mensal/cgnat_logs_*.dump') ?: [];
+$particoes_ativas = getDBConnection()->query("SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename LIKE 'cgnat_logs_20%'")->fetchAll(PDO::FETCH_COLUMN);
 ?>
 <!DOCTYPE html>
 <html>
@@ -2508,6 +2516,25 @@ include 'menu.php';
 <body>
     <div class="container">
         <h1>🔍 Consulta CGNAT - LGPD</h1>
+		
+		<?php if (($_SESSION['perfil'] ?? '') === 'admin' && (!empty($arquivos_mensais) || $msg_particao)): ?>
+<div class="alert alert-info">
+    <strong>🗄️ Histórico Arquivado:</strong>
+    <?php if ($msg_particao) echo '<div>' . htmlspecialchars($msg_particao) . '</div>'; ?>
+    <?php foreach ($arquivos_mensais as $arq):
+        preg_match('/(20\d{2}_\d{2})\.dump$/', basename($arq), $m); $mes = $m[1] ?? ''; if (!$mes) continue;
+        $online = in_array("cgnat_logs_$mes", $particoes_ativas);
+        $fixo = in_array($mes, [date('Y_m'), date('Y_m', strtotime('-1 month'))]); ?>
+        <form method="POST" style="display:inline-block;margin:6px 8px 0 0;background:#fff;padding:6px 10px;border-radius:6px;">
+            <input type="hidden" name="mes_particao" value="<?= $mes ?>">
+            <span><?= str_replace('_', '/', $mes) ?> (<?= round(filesize($arq)/1048576, 1) ?> MB)</span>
+            <?php if (!$online): ?><button type="submit" name="acao_particao" value="restaurar">Restaurar</button>
+            <?php elseif (!$fixo): ?><button type="submit" name="acao_particao" value="remover">Remover do Banco</button>
+            <?php else: ?><span>(Online)</span><?php endif; ?>
+        </form>
+    <?php endforeach; ?>
+</div>
+<?php endif; ?>
         
         <?php if ($mensagem): ?>
         <div class="alert alert-<?php 
@@ -3198,13 +3225,13 @@ log "========================================"
 log "Iniciando backup incremental por partição..."
 
 mkdir -p "$BACKUP_DIR/diario" "$BACKUP_DIR/mensal"
-chmod -R 755 "$BACKUP_DIR"
+chown -R postgres:postgres "$BACKUP_DIR" && chmod -R 755 "$BACKUP_DIR"
 
 export PGPASSWORD="$DB_PASS"
 
 # 1. Backup diário APENAS das tabelas cadastrais + partição do mês atual (com compressão ZSTD nativa)
 ARQ_DIARIO="$BACKUP_DIR/diario/cgnat_ativo_${DATE}.dump"
-/usr/bin/pg_dump -h localhost -U $DB_USER -d $DB_NAME -Fc --compress=zstd:9 \
+/usr/bin/pg_dump -h localhost -U $DB_USER -d $DB_NAME -Fc -Z 6 \
     -t clientes -t historico_ipv6 -t lgpd_audit -t usuarios -t lgpd_alertas -t pppoe_sessoes \
     -t "cgnat_logs_${MES_ATUAL}" \
     -f "$ARQ_DIARIO" 2>> $LOG_FILE
@@ -3221,7 +3248,7 @@ ARQ_MENSAL="$BACKUP_DIR/mensal/cgnat_logs_${MES_ANTERIOR}.dump"
 if [ ! -f "$ARQ_MENSAL" ]; then
     EXISTS=$(psql -h localhost -U $DB_USER -d $DB_NAME -tAc "SELECT 1 FROM pg_tables WHERE tablename = 'cgnat_logs_${MES_ANTERIOR}'")
     if [ "$EXISTS" = "1" ]; then
-        /usr/bin/pg_dump -h localhost -U $DB_USER -d $DB_NAME -Fc --compress=zstd:12 \
+        /usr/bin/pg_dump -h localhost -U $DB_USER -d $DB_NAME -Fc -Z 9 \
             -t "cgnat_logs_${MES_ANTERIOR}" -f "$ARQ_MENSAL" 2>> $LOG_FILE
         log "✅ Backup mensal consolidado criado: $ARQ_MENSAL"
     fi
@@ -3707,9 +3734,56 @@ chmod +x /usr/local/bin/verificar_pipe.sh
 print_success "✅ Monitor do pipe configurado (verifica a cada minuto)"
 
 # ============================================================
-# 15.11. SCRIPTS DE RECUPERAÇÃO MANUAIS (SEM BOOT)
+# 15.11. SCRIPTS DE RECUPERAÇÃO DE BACKUP DUMP ANTIGO
 # ============================================================
-print_header "15.11. CONFIGURANDO SCRIPTS MANUAIS (SEM BOOT)"
+print_header "15.11. CONFIGURANDO SCRIPTS DE RECUPERAÇÃO DE BACKUP DUMPS ANTIGOS"
+
+# Script para recuperar backup de dump para consultas futuras
+cat > /usr/local/bin/gerenciar_particao_web.sh << 'EOF'
+#!/bin/bash
+ACAO="$1"
+MES="$2"
+
+if [[ ! "$MES" =~ ^20[0-9]{2}_(0[1-9]|1[0-2])$ ]]; then
+    echo "ERRO: Formato de mês inválido."
+    exit 1
+fi
+
+MES_ATUAL=$(date +%Y_%m)
+MES_ANTERIOR=$(date -d "last month" +%Y_%m)
+ARQ_DUMP="/backup/cgnat/mensal/cgnat_logs_${MES}.dump"
+
+if [ "$ACAO" = "restaurar" ]; then
+    if [ ! -f "$ARQ_DUMP" ]; then
+        echo "ERRO: Arquivo $ARQ_DUMP não encontrado."
+        exit 1
+    fi
+    cd /tmp && sudo -u postgres pg_restore -d cgnat_logs -t "cgnat_logs_${MES}" "$ARQ_DUMP" 2>/dev/null
+    echo "OK: Partição ${MES//_/\/} restaurada com sucesso! Já pode pesquisar no formulário abaixo."
+elif [ "$ACAO" = "remover" ]; then
+    if [ "$MES" = "$MES_ATUAL" ] || [ "$MES" = "$MES_ANTERIOR" ]; then
+        echo "ERRO: Proteção ativa — não é permitido remover o mês atual ou o mês anterior."
+        exit 1
+    fi
+    cd /tmp && sudo -u postgres psql -d cgnat_logs -c "DROP TABLE IF EXISTS cgnat_logs_${MES};" >/dev/null
+    echo "OK: Partição ${MES//_/\/} removida do banco ativo (o backup mensal continua salvo em disco)."
+else
+    echo "ERRO: Ação inválida."
+    exit 1
+fi
+EOF
+
+chmod 750 /usr/local/bin/gerenciar_particao_web.sh
+chown root:www-data /usr/local/bin/gerenciar_particao_web.sh
+
+echo "www-data ALL=(root) NOPASSWD: /usr/local/bin/gerenciar_particao_web.sh" > /etc/sudoers.d/cgnat-particoes
+chmod 440 /etc/sudoers.d/cgnat-particoes
+print_success "✅ Script de restauração web configurado"
+
+# ============================================================
+# 15.12. SCRIPTS DE RECUPERAÇÃO MANUAIS (SEM BOOT)
+# ============================================================
+print_header "15.12. CONFIGURANDO SCRIPTS MANUAIS (SEM BOOT)"
 
 # Script para reiniciar tudo manualmente
 cat > /usr/local/bin/reiniciar_tudo.sh << 'EOF'
@@ -3744,9 +3818,9 @@ chmod +x /usr/local/bin/reiniciar_tudo.sh
 print_success "✅ Script 'reiniciar_tudo.sh' criado"
 
 # ============================================================
-# 15.12. CRIANDO RESUMO DE RECUPERAÇÃO (COM VARIÁVEIS EXPANDIDAS)
+# 15.13. CRIANDO RESUMO DE RECUPERAÇÃO (COM VARIÁVEIS EXPANDIDAS)
 # ============================================================
-print_header "15.12. CRIANDO RESUMO DE RECUPERAÇÃO"
+print_header "15.13. CRIANDO RESUMO DE RECUPERAÇÃO"
 
 cat > /root/COMANDOS_CGNAT.txt << EOF
 ============================================================
