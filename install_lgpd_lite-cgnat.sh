@@ -650,9 +650,9 @@ CREATE INDEX IF NOT EXISTS idx_usuarios_usuario ON usuarios(usuario);
 
 -- Usuários padrão
 INSERT INTO usuarios (usuario, senha_hash, nome_completo, perfil) VALUES
-('admin', '$2y$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy', 'Administrador', 'admin'),
-('juridico', '$2y$10$WmuK/dyBnXHzG/iv9cB50uufL3FFKivItk9/rlT3YuliO0CAo30nq', 'Departamento Jurídico', 'juridico'),
-('operador', '$2y$10$WmuK/dyBnXHzG/iv9cB50uufL3FFKivItk9/rlT3YuliO0CAo30nq', 'Operador', 'operador')
+('admin', '$2y$12$flF1WGlmAgbIV6ggRGssTu/Ibxgc/UFOV8J8OIpiB8TONZzuykXBO', 'Administrador', 'admin'),
+('juridico', '$2y$12$flF1WGlmAgbIV6ggRGssTu/Ibxgc/UFOV8J8OIpiB8TONZzuykXBO', 'Departamento Jurídico', 'juridico'),
+('operador', '$2y$12$flF1WGlmAgbIV6ggRGssTu/Ibxgc/UFOV8J8OIpiB8TONZzuykXBO', 'Operador', 'operador')
 ON CONFLICT (usuario) DO NOTHING;
 
 -- ============================================================
