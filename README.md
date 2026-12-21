@@ -21,6 +21,7 @@ bash <(curl -s https://raw.githubusercontent.com/miranildo/CGNAT-LGPD-Log-Server
 ```bash
 wget -O install_lgpd_lite-cgnat.sh https://raw.githubusercontent.com/miranildo/CGNAT-LGPD-Log-Server/main/install_lgpd_lite-cgnat.sh
 chmod +x install_lgpd_lite-cgnat.sh
+./install_lgpd_lite-cgnat.sh
 ```
 
 ## ⚡ Antes de executar o script de instalação ajuste seu parâmetros de acordo com sua rede
