@@ -3876,7 +3876,7 @@ print_info "📋 Para visualizar: cat /root/COMANDOS_CGNAT.txt"
 # Script de Monitoramento do /dev/shm
 cat > /usr/local/bin/clean_shm.sh << 'EOF'
 #!/bin/bash
-USO=$(df -h /dev/shm | grep -v Filesystem | awk '{print $5}' | sed 's/%//')
+USO=$(df -P /dev/shm | awk 'NR==2 {print $5}' | tr -d '%')
 
 if [ $USO -gt 90 ]; then
     echo "$(date): /dev/shm com $USO% de uso - limpando..." >> /var/log/cgnat/shm_clean.log
