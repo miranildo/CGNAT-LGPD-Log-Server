@@ -991,7 +991,7 @@ class CGNATParserASR:
             
             if len(self.batch) >= self.batch_size or (time.time() - self.last_flush >= self.flush_interval):
                 self.flush_batch()
-                if self.stats['created'] > 0 and self.stats['created'] % 10000 == 0:
+                if self.stats['created'] > 0 and self.stats['created'] % 1000 == 0:
                     logging.warning(f"Stats: Created={self.stats['created']}, Cache: hits={self.cache_hits}, misses={self.cache_misses}, Errors={self.stats['errors']}, Reconnects={self.stats['reconnects']}")
 
 if __name__ == "__main__":
