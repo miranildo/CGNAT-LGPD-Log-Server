@@ -545,7 +545,7 @@ CREATE TABLE IF NOT EXISTS cgnat_logs (
     sessao_id BIGINT,
     raw_log TEXT,
     criado_em TIMESTAMP DEFAULT NOW()
-) PARTITION BY RANGE (data_hora) WITH (fillfactor = 100);
+) PARTITION BY RANGE (data_hora);
 
 CREATE TABLE IF NOT EXISTS clientes (
     id BIGSERIAL PRIMARY KEY,
@@ -629,9 +629,9 @@ CREATE OR REPLACE VIEW vw_cgnat_logs_count AS
 SELECT COUNT(*) as total FROM cgnat_logs;
 
 -- Índices Enxutos (Apenas os compostos necessários para consultas LGPD)
-CREATE INDEX IF NOT EXISTS idx_cgnat_ip_porta_data ON cgnat_logs(ip_publico, porta_publica, data_hora) WITH (fillfactor = 100);
-CREATE INDEX IF NOT EXISTS idx_cgnat_login_data ON cgnat_logs(login, data_hora) WITH (fillfactor = 100);
-CREATE INDEX IF NOT EXISTS idx_cgnat_ip_privado_data ON cgnat_logs(ip_privado, data_hora) WITH (fillfactor = 100);
+CREATE INDEX IF NOT EXISTS idx_cgnat_ip_porta_data ON cgnat_logs(ip_publico, porta_publica, data_hora);
+CREATE INDEX IF NOT EXISTS idx_cgnat_login_data ON cgnat_logs(login, data_hora);
+CREATE INDEX IF NOT EXISTS idx_cgnat_ip_privado_data ON cgnat_logs(ip_privado, data_hora);
 
 CREATE INDEX IF NOT EXISTS idx_clientes_ip_privado ON clientes(ip_privado);
 CREATE INDEX IF NOT EXISTS idx_clientes_login ON clientes(login);
@@ -650,7 +650,7 @@ CREATE INDEX IF NOT EXISTS idx_usuarios_usuario ON usuarios(usuario);
 
 -- Usuários padrão
 INSERT INTO usuarios (usuario, senha_hash, nome_completo, perfil) VALUES
-('admin', '$2y$10$WmuK/dyBnXHzG/iv9cB50uufL3FFKivItk9/rlT3YuliO0CAo30nq', 'Administrador', 'admin'),
+('admin', '$2y$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy', 'Administrador', 'admin'),
 ('juridico', '$2y$10$WmuK/dyBnXHzG/iv9cB50uufL3FFKivItk9/rlT3YuliO0CAo30nq', 'Departamento Jurídico', 'juridico'),
 ('operador', '$2y$10$WmuK/dyBnXHzG/iv9cB50uufL3FFKivItk9/rlT3YuliO0CAo30nq', 'Operador', 'operador')
 ON CONFLICT (usuario) DO NOTHING;
@@ -1749,7 +1749,7 @@ include 'menu.php';
                 <span style="color:#aaa;font-size:11px;">(boot: <?php echo $uptime_info['boot']; ?>)</span>
             </div>
             <div class="version">
-                📡 WEBLINE TELECOM - LGPD CGNAT LOGS v1.0
+                📡 WEBLINE TELECOM - LGPD CGNAT LOGS v1.1
             </div>
         </div>
     </div>
@@ -3173,7 +3173,7 @@ print_success "Cronjobs configurados"
 # ============================================================
 print_header "15. CRIANDO SCRIPTS ÚTEIS"
 
-sudo -u postgres psql -d cgnat_logs << 'EOF' 2>/dev/null
+cd /tmp && sudo -u postgres psql -d cgnat_logs << 'EOF' 2>/dev/null
 CREATE USER backup_user WITH PASSWORD 'Backup@2026' SUPERUSER;
 GRANT ALL PRIVILEGES ON DATABASE cgnat_logs TO backup_user;
 EOF
@@ -3237,10 +3237,10 @@ log "Backup finalizado"
 BACKUP
 chmod +x /usr/local/bin/backup_cgnat.sh
 
-# Script de Manutenção Mensal (Cria partições futuras e compacta partição anterior)
+# Script de Manutenção Mensal (Cria partições futuras e compacta estatísticas)
 cat > /usr/local/bin/manutencao_cgnat.sh << 'MANUT'
 #!/bin/bash
-sudo -u postgres psql -d cgnat_logs << 'EOF'
+cd /tmp && sudo -u postgres psql -d cgnat_logs << 'EOF'
 DO $$
 DECLARE
     mes_futuro DATE;
@@ -3270,7 +3270,7 @@ echo "=== MONITORAMENTO DE DISCO CGNAT ==="
 echo "Data: $(date)"
 echo ""
 echo "📊 Tamanho do banco:"
-sudo -u postgres psql -d cgnat_logs -c "SELECT pg_size_pretty(pg_database_size('cgnat_logs')) as tamanho;" 2>/dev/null || echo "Erro ao consultar banco"
+cd /tmp && sudo -u postgres psql -d cgnat_logs -c "SELECT pg_size_pretty(pg_database_size('cgnat_logs')) as tamanho;" 2>/dev/null || echo "Erro ao consultar banco"
 echo ""
 echo "💾 Espaço em disco:"
 df -h /
@@ -3283,12 +3283,12 @@ df -h /dev/shm
 MONITOR
 chmod +x /usr/local/bin/monitor_disco.sh
 
-# Script para criar partições
+# Script para criar partições (herda índices da tabela mãe automaticamente, sem duplicação)
 cat > /usr/local/bin/create_cgnat_partition.sh << 'PART'
 #!/bin/bash
 echo "$(date): Criando partições CGNAT..."
 
-sudo -u postgres psql -d cgnat_logs << 'SQL'
+cd /tmp && sudo -u postgres psql -d cgnat_logs << 'SQL'
 DO $$
 DECLARE
     mes_atual DATE;
@@ -3306,10 +3306,7 @@ BEGIN
         nome_particao := 'cgnat_logs_' || to_char(mes_atual, 'YYYY_MM');
         
         IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE tablename = nome_particao) THEN
-            EXECUTE format('CREATE TABLE %I PARTITION OF cgnat_logs FOR VALUES FROM (%L) TO (%L)', nome_particao, data_inicio, data_fim);
-            EXECUTE format('CREATE INDEX %I ON %I(ip_publico)', 'idx_' || nome_particao || '_ip_pub', nome_particao);
-            EXECUTE format('CREATE INDEX %I ON %I(ip_privado)', 'idx_' || nome_particao || '_ip_priv', nome_particao);
-            EXECUTE format('CREATE INDEX %I ON %I(data_hora)', 'idx_' || nome_particao || '_data', nome_particao);
+            EXECUTE format('CREATE TABLE %I PARTITION OF cgnat_logs FOR VALUES FROM (%L) TO (%L) WITH (fillfactor = 100)', nome_particao, data_inicio, data_fim);
             RAISE NOTICE 'Partição % criada', nome_particao;
         END IF;
     END LOOP;
