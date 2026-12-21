@@ -3862,6 +3862,14 @@ cat > /root/COMANDOS_CGNAT.txt << EOF
 🔹 MONITORAMENTO
   /usr/local/bin/check_space.sh         # Verificar espaço
   /usr/local/bin/verificar_pipe.sh      # Verificar e recriar pipe
+  
+🔹 MONITORAMENTO
+  /usr/local/bin/check_space.sh         # Verificar espaço
+  /usr/local/bin/verificar_pipe.sh      # Verificar e recriar pipe
+  
+🔹 LISTAR CLIENTES SEM IPv6
+
+   cd /tmp && sudo -u postgres psql -d cgnat_logs -c "\copy (SELECT login, nome, ip_privado FROM clientes WHERE ativo = TRUE AND (ipv6_prefix IS NULL OR ipv6_prefix = '') ORDER BY login) TO '/tmp/clientes_sem_ipv6.csv' CSV HEADER"
 
 ============================================================
   SISTEMA INSTALADO EM: $(date '+%d/%m/%Y %H:%M:%S')
