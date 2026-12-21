@@ -705,6 +705,8 @@ BEGIN
         END IF;
     END LOOP;
 END $$;
+CREATE TABLE IF NOT EXISTS cgnat_logs_default PARTITION OF cgnat_logs DEFAULT WITH (fillfactor = 100);
+GRANT ALL ON ALL TABLES IN SCHEMA public TO cgnat_admin, cgnat_parser;
 EOF
 
 print_success "Tabelas criadas com índices enxutos e fillfactor=100"
@@ -3736,7 +3738,7 @@ print_success "✅ Monitor do pipe configurado (verifica a cada minuto)"
 # ============================================================
 # 15.11. SCRIPTS DE RECUPERAÇÃO DE BACKUP DUMP ANTIGO
 # ============================================================
-print_header "15.11. CONFIGURANDO SCRIPTS DE RECUPERAÇÃO DE BACKUP DUMPS ANTIGOS"
+print_header "15.11. CONFIGURANDO SCRIPTS DE RECUPERAÇÃO DE DUMPS ANTIGOS"
 
 # Script para recuperar backup de dump para consultas futuras
 cat > /usr/local/bin/gerenciar_particao_web.sh << 'EOF'
@@ -3888,7 +3890,7 @@ chmod +x /usr/local/bin/clean_shm.sh
 print_success "Scripts criados com sucesso!"
 
 # Script de Monitoramento da saúde do programa
-print_header "15.12. CRIANDO SCRIPT DE MONITORAMENTO"
+print_header "15.14. CRIANDO SCRIPT DE MONITORAMENTO"
 
 cat > /usr/local/bin/monitor_cgnat.sh << 'EOF'
 #!/bin/bash
@@ -4640,9 +4642,9 @@ echo "============================================================"
 echo ""
 echo "🌐 URL de acesso: http://$IP/"
 echo ""
-echo "🔐 CREDENCIAIS DE ACESSO:"
+echo "🔐 CREDENCIAIS INICIAIS DE ACESSO:"
 echo "   Usuário: admin"
-echo "   Senha: admin123"
+echo "   Senha: 1234"
 echo ""
 echo "📁 DIRETÓRIOS IMPORTANTES:"
 echo "   Banco de dados: /var/lib/postgresql/15/main/"
