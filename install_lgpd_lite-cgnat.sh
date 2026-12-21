@@ -61,7 +61,7 @@ MAX_TENTATIVAS="3"
 
 clear
 print_header "🚀 INSTALADOR LGPD CGNAT LOGS"
-echo "📌 Versão 1.0"
+echo "📌 Versão 1.1"
 echo ""
 echo "Serão instalados:"
 echo "  ✅ PostgreSQL 15 com banco de dados"
