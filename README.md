@@ -13,14 +13,14 @@ Credenciais Inicial: USUÁRIO: admin  SENHA: 1234
 ## ⚡ Instalação Rápida
 
 ```bash
-bash <(curl -s https://raw.githubusercontent.com/miranildo/CGNAT-LGPD-Log-Server/main/install_lgpd-cgnat.sh)
+bash <(curl -s https://raw.githubusercontent.com/miranildo/CGNAT-LGPD-Log-Server/main/install_lgpd_lite-cgnat.sh)
 ```
 
 ## ⚡ Instalação Local
 
 ```bash
-wget -O install_cgnat.sh https://raw.githubusercontent.com/miranildo/CGNAT-LGPD-Log-Server/main/install_cgnat.sh
-chmod +x install_cgnat.sh
+wget -O install_lgpd_lite-cgnat.sh https://raw.githubusercontent.com/miranildo/CGNAT-LGPD-Log-Server/main/install_lgpd_lite-cgnat.sh
+chmod +x install_lgpd_lite-cgnat.sh
 ```
 
 ## ⚡ Antes de executar o script de instalação ajuste seu parâmetros de acordo com sua rede
