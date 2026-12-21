@@ -8,7 +8,9 @@
 
 Sistema para coletar, armazenar e consultar logs de CGNAT do Cisco ASR1001-X, com identificação de clientes via integração com MK-AUTH, totalmente em conformidade com a LGPD.
 
-Credenciais Inicial: USUÁRIO: admin  SENHA: 1234
+Credenciais Inicial: 
+USUÁRIO: admin  
+SENHA: 1234
 
 ## ⚡ Instalação Rápida
 
