@@ -3850,7 +3850,6 @@ cat > /root/COMANDOS_CGNAT.txt << EOF
 
 🔹 VERIFICAR LOGS
   tail -f /var/log/cgnat/parser.log
-  tail -f /var/log/cgnat/raw.log
   journalctl -u cgnat-parser -f
 
 🔹 TESTAR TELEGRAM
@@ -4561,17 +4560,6 @@ print_header "16. AJUSTANDO PERMISSÕES FINAIS"
 chown -R www-data:www-data /var/www/html/cgnat/ 2>/dev/null || true
 chmod -R 755 /var/www/html/cgnat/ 2>/dev/null || true
 chmod 644 /var/www/html/cgnat/*.php 2>/dev/null || true
-
-# ============================================================
-# CORREÇÃO: PERMISSÕES DO RAW.LOG
-# ============================================================
-touch /var/log/cgnat/raw.log
-if getent group adm >/dev/null 2>&1; then
-    chown syslog:adm /var/log/cgnat/raw.log 2>/dev/null || chown root:adm /var/log/cgnat/raw.log
-else
-    chown syslog:syslog /var/log/cgnat/raw.log 2>/dev/null || chown root:root /var/log/cgnat/raw.log
-fi
-chmod 640 /var/log/cgnat/raw.log
 chmod 755 /var/log/cgnat
 
 # ============================================================
@@ -4659,7 +4647,7 @@ echo "   Parser: systemctl status cgnat-parser"
 echo "   Apache: systemctl status apache2"
 echo ""
 echo "✅ CORREÇÕES APLICADAS:"
-echo "   ✅ raw.log no DISCO (não em /dev/shm)"
+echo "   ✅ Logs CGNAT em lote direto no PostgreSQL (sem raw.log duplicado)"
 echo "   ✅ Permissões SELECT para o parser"
 echo "   ✅ /dev/shm com 16GB"
 echo "   ✅ Autovacuum otimizado"
