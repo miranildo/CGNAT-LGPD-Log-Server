@@ -4059,12 +4059,12 @@ show_dashboard() {
     fi
 
     echo ""
-    echo "===================================================================="
+    echo "=============================================================================="
     echo "  🔄 Atualiza a cada 5 segundos | Ctrl+C para sair"
     echo ""
     echo "  ✅ Para retornar ao Dashboard Simples use o comando: monitor_cgnat.sh -c"
 	echo "  ✅ Para retornar ao Dashboard Completo use o comando: monitor_cgnat.sh -d"
-    echo "===================================================================="
+    echo "=============================================================================="
 }
 
 while true; do
