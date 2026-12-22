@@ -844,7 +844,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Login - CGNAT LGPD</title>
+    <title>Login - LGPD IPv6</title>
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body {
@@ -924,7 +924,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 </head>
 <body>
     <div class="login-box">
-        <h1>🔐 CGNAT LGPD <small>Sistema de Consulta</small></h1>
+        <h1>🔐 LGPD IPv6<small>Sistema de Consulta</small></h1>
         <?php if ($erro): ?>
         <div class="alert alert-danger"><?php echo $erro; ?></div>
         <?php endif; ?>
@@ -1093,7 +1093,7 @@ include 'menu.php';
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>CGNAT LGPD - Início</title>
+    <title>LGPD IPv6 - Início</title>
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
