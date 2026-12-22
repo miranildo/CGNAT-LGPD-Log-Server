@@ -41,6 +41,8 @@ MAX_TENTATIVAS="3"
 
 ```bash
 bash <(curl -s https://raw.githubusercontent.com/miranildo/CGNAT-LGPD-Log-Server/main/install_lgpd_lite-cgnat.sh)
+```
+```bash
 bash <(curl -s https://raw.githubusercontent.com/miranildo/CGNAT-LGPD-Log-Server/main/install_lgpd-ipv6.sh)
 ```
 
