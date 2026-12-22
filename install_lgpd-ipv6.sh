@@ -2629,100 +2629,95 @@ print_success "Script de sincronização MK-AUTH criado"
 # Script de Sincronização IPv6 Cisco
 print_header "CRIANDO SCRIPT DE SINCRONIZAÇÃO IPv6"
 
+# ============================================================
+# 15.6. SINCRONIZAÇÃO IPv6 CISCO ASR (OTIMIZADO EM TRANSAÇÃO ÚNICA)
+# ============================================================
+apt-get update -qq && apt-get install -y sshpass >/dev/null 2>&1
+
 cat > /usr/local/bin/sync_ipv6_cisco.sh << EOF
 #!/bin/bash
-# Script para sincronizar IPv6 do Cisco ASR com a tabela historico_ipv6
-
 echo "\$(date): Iniciando sincronização IPv6 do Cisco..."
-echo "⏳ Aguarde, estamos sincronizando os dados com o Cisco..."
 
 CISCO_IP="${CISCO_IP}"
 CISCO_USER="${CISCO_USER}"
 CISCO_PASS="${CISCO_PASS}"
 TMP_FILE="/tmp/ipv6_binding_\$\$.txt"
+SQL_FILE="/tmp/ipv6_sync_\$\$.sql"
 
-# Coletar dados do Cisco
 sshpass -p "\$CISCO_PASS" ssh \\
     -o KexAlgorithms=+diffie-hellman-group14-sha1 \\
     -o HostKeyAlgorithms=+ssh-rsa \\
     -o PubkeyAcceptedAlgorithms=+ssh-rsa \\
     -o StrictHostKeyChecking=no \\
+    -o ConnectTimeout=10 \\
     "\$CISCO_USER@\$CISCO_IP" "show ipv6 dhcp binding | include Username|Prefix:" > "\$TMP_FILE" 2>/dev/null
 
 if [ ! -s "\$TMP_FILE" ]; then
-    echo "❌ ERRO: Não foi possível coletar dados do Cisco"
-    echo "Verifique:"
-    echo "  - O Cisco ASR está acessível em \$CISCO_IP?"
-    echo "  - As credenciais estão corretas?"
-    echo "  - O comando 'show ipv6 dhcp binding' funciona?"
+    echo "❌ ERRO: Não foi possível coletar dados do Cisco em \$CISCO_IP"
     rm -f "\$TMP_FILE"
     exit 1
 fi
 
-echo "📡 Dados coletados, processando..."
+echo "BEGIN;" > "\$SQL_FILE"
+echo "CREATE TEMP TABLE tmp_ipv6_ativos (login VARCHAR(100), ipv6_prefix VARCHAR(50));" >> "\$SQL_FILE"
 
-UPDATED=0
 login=""
-prefix=""
+UPDATED=0
 
 while IFS= read -r line; do
     line=\$(echo "\$line" | sed 's/^[[:space:]]*//;s/[[:space:]]*\$//' | tr -d '\r')
-    
     if echo "\$line" | grep -q "^Username :"; then
-        login=\$(echo "\$line" | sed 's/^Username : //' | tr -d '\r')
-    fi
-    
-    if echo "\$line" | grep -q "^Prefix:"; then
-        prefix=\$(echo "\$line" | sed 's/^Prefix: //' | awk '{print \$1}' | tr -d '\r')
-        
-        if [ ! -z "\$login" ] && [ ! -z "\$prefix" ]; then
-            # INSERIR HISTÓRICO em vez de atualizar
-            sudo -u postgres psql -d cgnat_logs -q << PSQL 2>/dev/null
--- 1. Fechar registros anteriores do mesmo login (se mudou de prefixo)
-UPDATE historico_ipv6 
-SET data_fim = NOW(), 
-    ativo = false,
-    atualizado_em = NOW()
-WHERE login = '\$login' 
-AND ativo = true 
-AND ipv6_prefix != '\$prefix';
-
--- 2. Verificar se já existe um registro ativo com este prefixo
-INSERT INTO historico_ipv6 (login, ipv6_prefix, data_inicio, ativo)
-SELECT '\$login', '\$prefix', NOW(), true
-WHERE NOT EXISTS (
-    SELECT 1 FROM historico_ipv6 
-    WHERE login = '\$login' 
-    AND ipv6_prefix = '\$prefix' 
-    AND ativo = true
-);
-
--- 3. Atualizar a tabela clientes (dados atuais para consulta rápida)
-UPDATE clientes 
-SET ipv6_prefix = '\$prefix',
-    ipv6_atualizado = NOW()
-WHERE login = '\$login';
-PSQL
-            if [ \$? -eq 0 ]; then
-                UPDATED=\$((UPDATED + 1))
-                # ============================================================
-                # LINHA REMOVIDA: NÃO EXIBE MAIS OS CLIENTES
-                # echo "  ✅ $login -> $prefix"
-                # ============================================================
-            fi
+        login=\$(echo "\$line" | sed 's/^Username : //' | tr -d "'\r")
+    elif echo "\$line" | grep -q "^Prefix:" && [ -n "\$login" ]; then
+        prefix=\$(echo "\$line" | sed 's/^Prefix: //' | awk '{print \$1}' | tr -d "'\r")
+        if [ -n "\$prefix" ]; then
+            echo "INSERT INTO tmp_ipv6_ativos VALUES ('\$login', '\$prefix');" >> "\$SQL_FILE"
+            UPDATED=\$((UPDATED + 1))
+            login=""
         fi
     fi
 done < "\$TMP_FILE"
 
-echo "✅ Sincronização IPv6 concluída. Clientes atualizados: \$UPDATED"
-echo "📊 Total de clientes com IPv6:"
-sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(DISTINCT login) FROM historico_ipv6 WHERE ativo = true;" 2>/dev/null | xargs
+cat >> "\$SQL_FILE" << 'SQL_END'
+-- 1. Encerrar registros de quem desconectou ou mudou de prefixo
+UPDATE historico_ipv6 h
+SET data_fim = NOW(), ativo = false, atualizado_em = NOW()
+WHERE h.ativo = true
+AND NOT EXISTS (
+    SELECT 1 FROM tmp_ipv6_ativos t
+    WHERE t.login = h.login AND UPPER(t.ipv6_prefix) = UPPER(h.ipv6_prefix)
+);
 
-rm -f "\$TMP_FILE"
+-- 2. Abrir novo registro para prefixos recém-alocados
+INSERT INTO historico_ipv6 (login, ipv6_prefix, data_inicio, ativo, criado_em, atualizado_em)
+SELECT t.login, t.ipv6_prefix, NOW(), true, NOW(), NOW()
+FROM tmp_ipv6_ativos t
+WHERE NOT EXISTS (
+    SELECT 1 FROM historico_ipv6 h
+    WHERE h.login = t.login AND UPPER(h.ipv6_prefix) = UPPER(t.ipv6_prefix) AND h.ativo = true
+);
+
+-- 3. Atualizar tabela clientes e timestamp de sincronização
+UPDATE historico_ipv6 SET atualizado_em = NOW() WHERE ativo = true;
+
+UPDATE clientes c
+SET ipv6_prefix = t.ipv6_prefix, ipv6_atualizado = NOW()
+FROM tmp_ipv6_ativos t
+WHERE c.login = t.login;
+
+COMMIT;
+SQL_END
+
+cd /tmp && sudo -u postgres psql -d cgnat_logs -q -f "\$SQL_FILE" >/dev/null 2>&1
+
+echo "✅ Sincronização IPv6 concluída. Bindings processados: \$UPDATED"
+cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(DISTINCT login) FROM historico_ipv6 WHERE ativo = true;" 2>/dev/null | xargs
+
+rm -f "\$TMP_FILE" "\$SQL_FILE"
 EOF
 
 chmod +x /usr/local/bin/sync_ipv6_cisco.sh
-print_success "Script de sincronização IPv6 com histórico criado"
+print_success "Script de sincronização IPv6 otimizado criado"
 
 # ============================================================
 # 15.1 SINCRONIZAÇÃO IPv6 CISCO ASR 1001-X (HISTÓRICO LGPD)
