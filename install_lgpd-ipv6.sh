@@ -524,29 +524,11 @@ sudo -u postgres psql -d cgnat_logs -c "CREATE EXTENSION IF NOT EXISTS dblink;" 
 print_success "Usuários e banco criados"
 
 # ============================================================
-# 8. CRIAR TABELAS (OTIMIZADO PARA ECONOMIA DE DISCO)
+# 8. CRIAR TABELAS (VERSÃO ENXUTA IPv6 - LGPD)
 # ============================================================
 print_header "8. CRIANDO TABELAS"
 
-sudo -u postgres psql -d cgnat_logs << 'EOF'
-CREATE TABLE IF NOT EXISTS cgnat_logs (
-    id BIGSERIAL,
-    data_hora TIMESTAMP NOT NULL,
-    acao VARCHAR(10),
-    ip_privado INET NOT NULL,
-    porta_privada INTEGER,
-    ip_publico INET NOT NULL,
-    porta_publica INTEGER,
-    ip_destino INET,
-    porta_destino INTEGER,
-    protocolo VARCHAR(10),
-    ipv6_cliente INET,
-    login VARCHAR(100),
-    sessao_id BIGINT,
-    raw_log TEXT,
-    criado_em TIMESTAMP DEFAULT NOW()
-) PARTITION BY RANGE (data_hora);
-
+cd /tmp && sudo -u postgres psql -d cgnat_logs << 'EOF'
 CREATE TABLE IF NOT EXISTS clientes (
     id BIGSERIAL PRIMARY KEY,
     login VARCHAR(100) NOT NULL UNIQUE,
@@ -625,91 +607,34 @@ CREATE TABLE IF NOT EXISTS pppoe_sessoes (
     criado_em TIMESTAMP DEFAULT NOW()
 );
 
-CREATE OR REPLACE VIEW vw_cgnat_logs_count AS
-SELECT COUNT(*) as total FROM cgnat_logs;
-
--- Índices Enxutos (Apenas os compostos necessários para consultas LGPD)
-CREATE INDEX IF NOT EXISTS idx_cgnat_ip_porta_data ON cgnat_logs(ip_publico, porta_publica, data_hora);
-CREATE INDEX IF NOT EXISTS idx_cgnat_login_data ON cgnat_logs(login, data_hora);
-CREATE INDEX IF NOT EXISTS idx_cgnat_ip_privado_data ON cgnat_logs(ip_privado, data_hora);
-
+-- Índices otimizados para consulta rápida de histórico IPv6
 CREATE INDEX IF NOT EXISTS idx_clientes_ip_privado ON clientes(ip_privado);
 CREATE INDEX IF NOT EXISTS idx_clientes_login ON clientes(login);
 CREATE INDEX IF NOT EXISTS idx_clientes_ipv6 ON clientes(ipv6_prefix);
 CREATE INDEX IF NOT EXISTS idx_historico_ipv6_login ON historico_ipv6(login);
 CREATE INDEX IF NOT EXISTS idx_historico_ipv6_prefix ON historico_ipv6(ipv6_prefix);
-CREATE INDEX IF NOT EXISTS idx_historico_ipv6_data_inicio ON historico_ipv6(data_inicio);
-CREATE INDEX IF NOT EXISTS idx_historico_ipv6_data_fim ON historico_ipv6(data_fim);
+CREATE INDEX IF NOT EXISTS idx_historico_ipv6_periodo ON historico_ipv6(ipv6_prefix, data_inicio, data_fim);
 CREATE INDEX IF NOT EXISTS idx_historico_ipv6_ativo ON historico_ipv6(ativo);
 CREATE INDEX IF NOT EXISTS idx_lgpd_data ON lgpd_audit(data_consulta);
-CREATE INDEX IF NOT EXISTS idx_lgpd_ip_publico ON lgpd_audit(ip_consultado);
-CREATE INDEX IF NOT EXISTS idx_lgpd_ip_privado ON lgpd_audit(ip_privado);
 CREATE INDEX IF NOT EXISTS idx_lgpd_cliente ON lgpd_audit(cliente_nome);
 CREATE INDEX IF NOT EXISTS idx_lgpd_ipv6 ON lgpd_audit(ipv6_cliente);
 CREATE INDEX IF NOT EXISTS idx_usuarios_usuario ON usuarios(usuario);
 
--- Usuários padrão
+-- Usuários padrão (senha inicial: 1234)
 INSERT INTO usuarios (usuario, senha_hash, nome_completo, perfil) VALUES
 ('admin', '$2y$12$flF1WGlmAgbIV6ggRGssTu/Ibxgc/UFOV8J8OIpiB8TONZzuykXBO', 'Administrador', 'admin'),
 ('juridico', '$2y$12$flF1WGlmAgbIV6ggRGssTu/Ibxgc/UFOV8J8OIpiB8TONZzuykXBO', 'Departamento Jurídico', 'juridico'),
 ('operador', '$2y$12$flF1WGlmAgbIV6ggRGssTu/Ibxgc/UFOV8J8OIpiB8TONZzuykXBO', 'Operador', 'operador')
 ON CONFLICT (usuario) DO NOTHING;
 
--- ============================================================
--- PERMISSÕES CORRETAS (COM SELECT + SEQUENCE)
--- ============================================================
+-- Permissões
 GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO cgnat_admin;
 GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO cgnat_admin;
-
--- Parser: INSERT + SELECT
-GRANT INSERT ON cgnat_logs TO cgnat_parser;
-GRANT INSERT ON clientes TO cgnat_parser;
-GRANT INSERT ON pppoe_sessoes TO cgnat_parser;
-GRANT INSERT ON historico_ipv6 TO cgnat_parser;
-
--- CRÍTICO: SELECT para consultar clientes
-GRANT SELECT ON clientes TO cgnat_parser;
-GRANT SELECT ON pppoe_sessoes TO cgnat_parser;
-GRANT SELECT ON historico_ipv6 TO cgnat_parser;
-GRANT SELECT ON vw_cgnat_logs_count TO cgnat_parser;
-
--- ============================================================
--- CORREÇÃO: PERMISSÃO NA SEQUENCE (PARA O ID AUTOMÁTICO)
--- ============================================================
-GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO cgnat_parser;
-
-GRANT SELECT ON vw_cgnat_logs_count TO cgnat_admin;
-
--- ============================================================
--- CRIAR PARTIÇÕES (HERDAM AUTOMATICAMENTE OS ÍNDICES DA TABELA MÃE)
--- ============================================================
-DO $$
-DECLARE
-    mes_atual DATE;
-    mes_seguinte DATE;
-    nome_particao TEXT;
-    data_inicio TEXT;
-    data_fim TEXT;
-    i INTEGER;
-BEGIN
-    FOR i IN 0..12 LOOP
-        mes_atual := date_trunc('month', CURRENT_DATE + (i || ' months')::INTERVAL);
-        mes_seguinte := mes_atual + INTERVAL '1 month';
-        data_inicio := to_char(mes_atual, 'YYYY-MM-DD');
-        data_fim := to_char(mes_seguinte, 'YYYY-MM-DD');
-        nome_particao := 'cgnat_logs_' || to_char(mes_atual, 'YYYY_MM');
-        
-        IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE tablename = nome_particao) THEN
-            EXECUTE format('CREATE TABLE %I PARTITION OF cgnat_logs FOR VALUES FROM (%L) TO (%L) WITH (fillfactor = 100)', nome_particao, data_inicio, data_fim);
-            RAISE NOTICE 'Partição % criada', nome_particao;
-        END IF;
-    END LOOP;
-END $$;
-CREATE TABLE IF NOT EXISTS cgnat_logs_default PARTITION OF cgnat_logs DEFAULT WITH (fillfactor = 100);
-GRANT ALL ON ALL TABLES IN SCHEMA public TO cgnat_admin, cgnat_parser;
+GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO cgnat_parser;
+GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO cgnat_parser;
 EOF
 
-print_success "Tabelas criadas com índices enxutos e fillfactor=100"
+print_success "Tabelas IPv6 criadas com sucesso"
 
 # ============================================================
 # 9. AMBIENTE PYTHON
@@ -724,319 +649,6 @@ pip freeze > requirements.txt
 deactivate
 
 print_success "Ambiente Python configurado"
-
-# ============================================================
-# 10. CRIAR O PARSER PYTHON (OTIMIZADO EM LOTE + ECONOMIA DE DISCO)
-# ============================================================
-print_header "10. CRIANDO PARSER PYTHON"
-
-cat > /opt/cgnat/cgnat_parser.py << EOF
-#!/usr/bin/env python3
-# /opt/cgnat/cgnat_parser.py - VERSÃO OTIMIZADA (BATCH + APENAS CREATED)
-
-import re
-import sys
-import psycopg2
-from psycopg2.extras import execute_values
-import time
-from datetime import datetime
-import logging
-from typing import Dict, Optional, Tuple
-
-logging.basicConfig(
-    filename='/var/log/cgnat/parser.log',
-    level=logging.WARNING,
-    format='%(asctime)s - %(levelname)s - %(message)s'
-)
-
-class CGNATParserASR:
-    def __init__(self):
-        self.conn = None
-        self.connect()
-        
-        self.timestamp_pattern = re.compile(r'(\w{3}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\.\d{3})')
-        self.nat_pattern = re.compile(r'%NAT-6-LOG_TRANSLATION:\s+(.+)')
-        self.translation_pattern = re.compile(
-            r'Created\s+Translation\s+(\w+)\s+([\d.]+):(\d+)\s+([\d.]+):(\d+)\s+([\d.]+):(\d+)\s+([\d.]+):(\d+)\s+(\d+)'
-        )
-        
-        self.stats = {'created': 0, 'errors': 0, 'reconnects': 0}
-        self.last_stats_log = 0
-        self.login_cache = {}
-        self.last_cache_clear = time.time()
-        self.cache_hits = 0
-        self.cache_misses = 0
-        
-        self.batch = []
-        self.batch_size = 500
-        self.flush_interval = 2.0
-        self.last_flush = time.time()
-        
-    def connect(self):
-        """Conecta ao banco com retry automático"""
-        max_retries = 5
-        retry_delay = 5
-        
-        for attempt in range(max_retries):
-            try:
-                if self.conn is not None:
-                    try:
-                        self.conn.close()
-                    except:
-                        pass
-                
-                self.conn = psycopg2.connect(
-                    host="localhost",
-                    database="cgnat_logs",
-                    user="cgnat_parser",
-                    password="${DB_PASS_PARSER}",
-                    connect_timeout=10
-                )
-                self.conn.autocommit = False
-                logging.warning(f"Conectado ao PostgreSQL (tentativa {attempt + 1})")
-                return True
-            except Exception as e:
-                logging.error(f"Erro ao conectar (tentativa {attempt + 1}): {e}")
-                if attempt < max_retries - 1:
-                    time.sleep(retry_delay)
-                else:
-                    logging.error("Falha ao conectar após múltiplas tentativas")
-                    return False
-        return False
-    
-    def ensure_connection(self):
-        """Garante que a conexão está ativa"""
-        if self.conn is None:
-            logging.warning("Conexão perdida. Reconectando...")
-            self.stats['reconnects'] += 1
-            return self.connect()
-        
-        try:
-            cursor = self.conn.cursor()
-            cursor.execute("SELECT 1")
-            cursor.close()
-            return True
-        except Exception:
-            logging.warning("Conexão com PostgreSQL perdida. Reconectando...")
-            self.stats['reconnects'] += 1
-            return self.connect()
-    
-    def parse_log_line(self, line: str) -> Optional[Dict]:
-        timestamp_match = self.timestamp_pattern.search(line)
-        if timestamp_match:
-            data_hora = self.parse_cisco_timestamp(timestamp_match.group(1))
-        else:
-            data_hora = datetime.now()
-        
-        nat_match = self.nat_pattern.search(line)
-        if not nat_match:
-            return None
-            
-        match = self.translation_pattern.search(nat_match.group(1))
-        if not match:
-            return None
-            
-        return {
-            'acao': 'Created',
-            'protocolo': match.group(1),
-            'ip_privado': match.group(2),
-            'porta_privada': int(match.group(3)),
-            'ip_publico': match.group(4),
-            'porta_publica': int(match.group(5)),
-            'data_hora': data_hora
-        }
-    
-    def parse_cisco_timestamp(self, timestamp_str: str) -> datetime:
-        current_year = datetime.now().year
-        parts = timestamp_str.split('.')
-        base_time = parts[0]
-        try:
-            dt = datetime.strptime(f"{current_year} {base_time}", "%Y %b %d %H:%M:%S")
-            if dt > datetime.now():
-                dt = dt.replace(year=current_year - 1)
-            if len(parts) > 1:
-                ms = int(parts[1][:3])
-                dt = dt.replace(microsecond=ms * 1000)
-            return dt
-        except Exception:
-            return datetime.now()
-    
-    def get_pppoe_login(self, ip_privado: str, data_hora: datetime) -> Tuple[Optional[str], Optional[int]]:
-        if time.time() - self.last_cache_clear > 300:
-            self.login_cache.clear()
-            self.last_cache_clear = time.time()
-
-        if ip_privado in self.login_cache:
-            self.cache_hits += 1
-            return self.login_cache[ip_privado], None
-        
-        self.cache_misses += 1
-        
-        if not self.ensure_connection():
-            return None, None
-            
-        cursor = self.conn.cursor()
-        try:
-            cursor.execute("""
-                SELECT login
-                FROM clientes
-                WHERE ip_privado = %s::inet
-                LIMIT 1
-            """, (ip_privado,))
-            
-            result = cursor.fetchone()
-            if result:
-                self.login_cache[ip_privado] = result[0]
-                return result[0], None
-            
-            cursor.execute("""
-                SELECT login, id
-                FROM pppoe_sessoes
-                WHERE ip_privado = %s::inet
-                AND inicio <= %s
-                AND (fim IS NULL OR fim >= %s)
-                ORDER BY inicio DESC
-                LIMIT 1
-            """, (ip_privado, data_hora, data_hora))
-            
-            result = cursor.fetchone()
-            if result:
-                self.login_cache[ip_privado] = result[0]
-                return result[0], result[1]
-            
-            self.login_cache[ip_privado] = None
-            return None, None
-            
-        except Exception as e:
-            logging.error(f"Erro no get_pppoe_login: {e}")
-            try:
-                self.conn.rollback()
-            except:
-                pass
-            return None, None
-        finally:
-            cursor.close()
-    
-    def flush_batch(self):
-        if not self.batch:
-            return
-            
-        if not self.ensure_connection():
-            return
-            
-        cursor = self.conn.cursor()
-        try:
-            execute_values(
-                cursor,
-                """
-                INSERT INTO cgnat_logs (
-                    data_hora, acao, ip_privado, porta_privada,
-                    ip_publico, porta_publica, protocolo, login, sessao_id
-                ) VALUES %s
-                """,
-                self.batch,
-                template="(%s, %s, %s::inet, %s, %s::inet, %s, %s, %s, %s)"
-            )
-            self.conn.commit()
-            self.stats['created'] += len(self.batch)
-            self.batch.clear()
-            self.last_flush = time.time()
-            
-        except Exception as e:
-            try:
-                self.conn.rollback()
-            except:
-                pass
-            self.stats['errors'] += len(self.batch)
-            self.batch.clear()
-            logging.error(f"Erro ao salvar lote de logs: {e}")
-        finally:
-            cursor.close()
-    
-    def process_line(self, line: str):
-        try:
-            parsed = self.parse_log_line(line)
-            if parsed:
-                login, sessao_id = self.get_pppoe_login(
-                    parsed['ip_privado'], 
-                    parsed['data_hora']
-                )
-                self.batch.append((
-                    parsed['data_hora'],
-                    parsed['acao'],
-                    parsed['ip_privado'],
-                    parsed['porta_privada'],
-                    parsed['ip_publico'],
-                    parsed['porta_publica'],
-                    parsed['protocolo'],
-                    login,
-                    sessao_id
-                ))
-            else:
-                self.stats['errors'] += 1
-        except Exception as e:
-            self.stats['errors'] += 1
-            logging.error(f"Erro processando linha: {e}")
-    
-    def run(self):
-        logging.warning("Parser CGNAT iniciado - VERSÃO OTIMIZADA EM LOTE")
-        
-        for line in sys.stdin:
-            line = line.strip()
-            if not line or 'Created Translation' not in line:
-                if self.batch and (time.time() - self.last_flush >= self.flush_interval):
-                    self.flush_batch()
-                continue
-                
-            self.process_line(line)
-            
-            if len(self.batch) >= self.batch_size or (time.time() - self.last_flush >= self.flush_interval):
-                self.flush_batch()
-                if self.stats['created'] - self.last_stats_log >= 1000:
-                    self.last_stats_log = self.stats['created']
-                    logging.warning(f"Stats: Created={self.stats['created']}, Deleted=0, Cache: hits={self.cache_hits}, misses={self.cache_misses}, Errors={self.stats['errors']}, Reconnects={self.stats['reconnects']}")
-
-if __name__ == "__main__":
-    parser = CGNATParserASR()
-    parser.run()
-EOF
-
-chmod +x /opt/cgnat/cgnat_parser.py
-print_success "Parser Python criado com inserção em lote e economia de disco"
-
-# ============================================================
-# 11. CRIAR SERVICE DO PARSER (COM AUTO-RESTART)
-# ============================================================
-print_header "11. CRIANDO SERVICE DO PARSER"
-
-cat > /etc/systemd/system/cgnat-parser.service << 'EOF'
-[Unit]
-Description=CGNAT Log Parser Service
-After=network.target postgresql.service rsyslog.service
-Wants=postgresql.service rsyslog.service
-
-[Service]
-Type=simple
-User=root
-Group=root
-WorkingDirectory=/opt/cgnat
-ExecStart=/bin/bash -c '/opt/cgnat/venv/bin/python /opt/cgnat/cgnat_parser.py < /var/run/cgnat.pipe'
-Restart=always
-RestartSec=5
-StandardOutput=append:/var/log/cgnat/parser.log
-StandardError=append:/var/log/cgnat/parser.error.log
-CPUQuota=80%
-Nice=-10
-IOSchedulingClass=realtime
-LimitNOFILE=65536
-
-[Install]
-WantedBy=multi-user.target
-EOF
-
-systemctl daemon-reload
-systemctl enable cgnat-parser
-print_success "Service do parser criado com auto-restart"
 
 # ============================================================
 # 12. CRIAR ARQUIVOS PHP
@@ -3103,79 +2715,6 @@ include 'menu.php';
 ADMIN_PHP
 
 print_success "TODOS os arquivos PHP criados com sucesso!"
-
-# ============================================================
-# 13. CONFIGURAR RSYSLOG (OTIMIZADO - SEM DUPLICAÇÃO EM DISCO)
-# ============================================================
-print_header "13. CONFIGURANDO RSYSLOG"
-
-# Criar pipe
-mkfifo /var/run/cgnat.pipe 2>/dev/null || true
-chmod 666 /var/run/cgnat.pipe 2>/dev/null || true
-
-# Configurar rsyslog (filtra apenas Created Translation e envia direto ao pipe sem gravar raw.log gigante)
-cat > /etc/rsyslog.d/99-cgnat.conf << 'RSYSLOG'
-$MaxMessageSize 64k
-$MainMsgQueueSize 50000
-$MainMsgQueueDiscardMark 45000
-$MainMsgQueueDiscardSeverity 5
-
-module(load="imudp")
-input(type="imudp" port="514")
-
-template(name="nat-template" type="string" string="%msg%\n")
-
-if $msg contains 'NAT-6-LOG_TRANSLATION' then {
-    if $msg contains 'Created Translation' then {
-        action(type="ompipe" pipe="/var/run/cgnat.pipe" template="nat-template")
-    }
-    stop
-}
-RSYSLOG
-
-# Remover arquivos brutos antigos caso existam
-rm -rf /dev/shm/cgnat_logs 2>/dev/null || true
-rm -f /var/log/cgnat/raw.log* 2>/dev/null || true
-
-# ============================================================
-# LOGROTATE APENAS PARA OS LOGS DE CONTROLE DO PARSER (/var/log/cgnat/parser.log)
-# ============================================================
-if id syslog >/dev/null 2>&1; then
-    LOG_OWNER="syslog"
-else
-    LOG_OWNER="root"
-fi
-
-cat > /etc/logrotate.d/cgnat << EOF
-/var/log/cgnat/*.log {
-    daily
-    rotate 3
-    maxsize 100M
-    compress
-    delaycompress
-    missingok
-    notifempty
-    create 640 ${LOG_OWNER} ${LOG_OWNER}
-    sharedscripts
-    postrotate
-        systemctl restart rsyslog >/dev/null 2>&1 || true
-    endscript
-}
-EOF
-
-logrotate -f /etc/logrotate.d/cgnat 2>/dev/null || true
-
-print_success "Rsyslog configurado (direto para o pipe, sem duplicar raw.log em disco)"
-
-# Reiniciar rsyslog
-systemctl restart rsyslog 2>/dev/null || true
-
-sleep 2
-if systemctl is-active --quiet rsyslog; then
-    print_success "Rsyslog rodando e otimizado"
-else
-    print_warning "Rsyslog não está rodando. Verifique: systemctl status rsyslog"
-fi
 
 # ============================================================
 # 14. CONFIGURAR CRONJOBS (OTIMIZADO)
