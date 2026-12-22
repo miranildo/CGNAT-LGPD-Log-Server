@@ -360,13 +360,15 @@ else
     print_success "✅ Porta 5432 disponível!"
 fi
 
-# CRIAR CLUSTER 15 SE NÃO EXISTIR
-if ! pg_lsclusters 2>/dev/null | grep -q "15.*online"; then
+# CRIAR CLUSTER 15 SE NÃO EXISTIR (OU INICIAR SE ESTIVER PARADO)
+if pg_lsclusters 2>/dev/null | grep -q "^15[[:space:]]\+main"; then
+    print_info "Cluster PostgreSQL 15 já existe, iniciando..."
+    systemctl start postgresql@15-main
+    print_success "✅ PostgreSQL 15 iniciado!"
+else
     print_info "Criando cluster PostgreSQL 15..."
     pg_createcluster 15 main --start -u postgres -p 5432
     systemctl start postgresql@15-main
-else
-    print_success "✅ PostgreSQL 15 já está rodando!"
 fi
 
 # VERIFICAÇÃO FINAL
