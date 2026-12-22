@@ -53,3 +53,8 @@ wget -O install_lgpd_lite-cgnat.sh https://raw.githubusercontent.com/miranildo/C
 chmod +x install_lgpd_lite-cgnat.sh
 ./install_lgpd_lite-cgnat.sh
 ```
+```bash
+wget -O install_lgpd-ipv6.sh https://raw.githubusercontent.com/miranildo/CGNAT-LGPD-Log-Server/main/install_lgpd-ipv6.sh
+chmod +x install_lgpd-ipv6.sh
+./install_lgpd-ipv6.sh
+```
