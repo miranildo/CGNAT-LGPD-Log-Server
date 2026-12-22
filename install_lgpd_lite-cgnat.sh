@@ -705,6 +705,8 @@ BEGIN
         END IF;
     END LOOP;
 END $$;
+CREATE TABLE IF NOT EXISTS cgnat_logs_default PARTITION OF cgnat_logs DEFAULT WITH (fillfactor = 100);
+GRANT ALL ON ALL TABLES IN SCHEMA public TO cgnat_admin, cgnat_parser;
 EOF
 
 print_success "Tabelas criadas com índices enxutos e fillfactor=100"
@@ -2149,7 +2151,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && (isset($_GET['ip_publico']) || isset
     $_SERVER['REQUEST_METHOD'] = 'POST';
 }
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && !isset($_POST['acao_particao'])) {
     $ip_publico = trim($_POST['ip_publico'] ?? '');
     $porta = trim($_POST['porta'] ?? '');
     $ipv6_busca = trim($_POST['ipv6_busca'] ?? '');
@@ -2398,6 +2400,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 include 'menu.php';
+$msg_particao = '';
+if (($_SESSION['perfil'] ?? '') === 'admin' && isset($_POST['acao_particao'], $_POST['mes_particao'])) {
+    $acao_p = $_POST['acao_particao'] === 'restaurar' ? 'restaurar' : 'remover';
+    $mes_p = preg_replace('/[^0-9_]/', '', $_POST['mes_particao']);
+    $msg_particao = trim((string)shell_exec("sudo /usr/local/bin/gerenciar_particao_web.sh " . escapeshellarg($acao_p) . " " . escapeshellarg($mes_p) . " 2>&1"));
+}
+$arquivos_mensais = glob('/backup/cgnat/mensal/cgnat_logs_*.dump') ?: [];
+$particoes_ativas = getDBConnection()->query("SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename LIKE 'cgnat_logs_20%'")->fetchAll(PDO::FETCH_COLUMN);
 ?>
 <!DOCTYPE html>
 <html>
@@ -2510,6 +2520,25 @@ include 'menu.php';
 <body>
     <div class="container">
         <h1>🔍 Consulta CGNAT - LGPD</h1>
+		
+		<?php if (($_SESSION['perfil'] ?? '') === 'admin' && (!empty($arquivos_mensais) || $msg_particao)): ?>
+<div class="alert alert-info">
+    <strong>🗄️ Histórico Arquivado:</strong>
+    <?php if ($msg_particao) echo '<div>' . htmlspecialchars($msg_particao) . '</div>'; ?>
+    <?php foreach ($arquivos_mensais as $arq):
+        preg_match('/(20\d{2}_\d{2})\.dump$/', basename($arq), $m); $mes = $m[1] ?? ''; if (!$mes) continue;
+        $online = in_array("cgnat_logs_$mes", $particoes_ativas);
+        $fixo = in_array($mes, [date('Y_m'), date('Y_m', strtotime('-1 month'))]); ?>
+        <form method="POST" style="display:inline-block;margin:6px 8px 0 0;background:#fff;padding:6px 10px;border-radius:6px;">
+            <input type="hidden" name="mes_particao" value="<?= $mes ?>">
+            <span><?= str_replace('_', '/', $mes) ?> (<?= round(filesize($arq)/1048576, 1) ?> MB)</span>
+            <?php if (!$online): ?><button type="submit" name="acao_particao" value="restaurar">Restaurar</button>
+            <?php elseif (!$fixo): ?><button type="submit" name="acao_particao" value="remover">Remover do Banco</button>
+            <?php else: ?><span>(Online)</span><?php endif; ?>
+        </form>
+    <?php endforeach; ?>
+</div>
+<?php endif; ?>
         
         <?php if ($mensagem): ?>
         <div class="alert alert-<?php 
@@ -3200,13 +3229,13 @@ log "========================================"
 log "Iniciando backup incremental por partição..."
 
 mkdir -p "$BACKUP_DIR/diario" "$BACKUP_DIR/mensal"
-chmod -R 755 "$BACKUP_DIR"
+chown -R postgres:postgres "$BACKUP_DIR" && chmod -R 755 "$BACKUP_DIR"
 
 export PGPASSWORD="$DB_PASS"
 
 # 1. Backup diário APENAS das tabelas cadastrais + partição do mês atual (com compressão ZSTD nativa)
 ARQ_DIARIO="$BACKUP_DIR/diario/cgnat_ativo_${DATE}.dump"
-/usr/bin/pg_dump -h localhost -U $DB_USER -d $DB_NAME -Fc --compress=zstd:9 \
+/usr/bin/pg_dump -h localhost -U $DB_USER -d $DB_NAME -Fc -Z 6 \
     -t clientes -t historico_ipv6 -t lgpd_audit -t usuarios -t lgpd_alertas -t pppoe_sessoes \
     -t "cgnat_logs_${MES_ATUAL}" \
     -f "$ARQ_DIARIO" 2>> $LOG_FILE
@@ -3223,7 +3252,7 @@ ARQ_MENSAL="$BACKUP_DIR/mensal/cgnat_logs_${MES_ANTERIOR}.dump"
 if [ ! -f "$ARQ_MENSAL" ]; then
     EXISTS=$(psql -h localhost -U $DB_USER -d $DB_NAME -tAc "SELECT 1 FROM pg_tables WHERE tablename = 'cgnat_logs_${MES_ANTERIOR}'")
     if [ "$EXISTS" = "1" ]; then
-        /usr/bin/pg_dump -h localhost -U $DB_USER -d $DB_NAME -Fc --compress=zstd:12 \
+        /usr/bin/pg_dump -h localhost -U $DB_USER -d $DB_NAME -Fc -Z 9 \
             -t "cgnat_logs_${MES_ANTERIOR}" -f "$ARQ_MENSAL" 2>> $LOG_FILE
         log "✅ Backup mensal consolidado criado: $ARQ_MENSAL"
     fi
@@ -3709,9 +3738,56 @@ chmod +x /usr/local/bin/verificar_pipe.sh
 print_success "✅ Monitor do pipe configurado (verifica a cada minuto)"
 
 # ============================================================
-# 15.11. SCRIPTS DE RECUPERAÇÃO MANUAIS (SEM BOOT)
+# 15.11. SCRIPTS DE RECUPERAÇÃO DE BACKUP DUMP ANTIGO
 # ============================================================
-print_header "15.11. CONFIGURANDO SCRIPTS MANUAIS (SEM BOOT)"
+print_header "15.11. CONFIGURANDO SCRIPTS DE RECUPERAÇÃO DE DUMPS ANTIGOS"
+
+# Script para recuperar backup de dump para consultas futuras
+cat > /usr/local/bin/gerenciar_particao_web.sh << 'EOF'
+#!/bin/bash
+ACAO="$1"
+MES="$2"
+
+if [[ ! "$MES" =~ ^20[0-9]{2}_(0[1-9]|1[0-2])$ ]]; then
+    echo "ERRO: Formato de mês inválido."
+    exit 1
+fi
+
+MES_ATUAL=$(date +%Y_%m)
+MES_ANTERIOR=$(date -d "last month" +%Y_%m)
+ARQ_DUMP="/backup/cgnat/mensal/cgnat_logs_${MES}.dump"
+
+if [ "$ACAO" = "restaurar" ]; then
+    if [ ! -f "$ARQ_DUMP" ]; then
+        echo "ERRO: Arquivo $ARQ_DUMP não encontrado."
+        exit 1
+    fi
+    cd /tmp && sudo -u postgres pg_restore -d cgnat_logs -t "cgnat_logs_${MES}" "$ARQ_DUMP" 2>/dev/null
+    echo "OK: Partição ${MES//_/\/} restaurada com sucesso! Já pode pesquisar no formulário abaixo."
+elif [ "$ACAO" = "remover" ]; then
+    if [ "$MES" = "$MES_ATUAL" ] || [ "$MES" = "$MES_ANTERIOR" ]; then
+        echo "ERRO: Proteção ativa — não é permitido remover o mês atual ou o mês anterior."
+        exit 1
+    fi
+    cd /tmp && sudo -u postgres psql -d cgnat_logs -c "DROP TABLE IF EXISTS cgnat_logs_${MES};" >/dev/null
+    echo "OK: Partição ${MES//_/\/} removida do banco ativo (o backup mensal continua salvo em disco)."
+else
+    echo "ERRO: Ação inválida."
+    exit 1
+fi
+EOF
+
+chmod 750 /usr/local/bin/gerenciar_particao_web.sh
+chown root:www-data /usr/local/bin/gerenciar_particao_web.sh
+
+echo "www-data ALL=(root) NOPASSWD: /usr/local/bin/gerenciar_particao_web.sh" > /etc/sudoers.d/cgnat-particoes
+chmod 440 /etc/sudoers.d/cgnat-particoes
+print_success "✅ Script de restauração web configurado"
+
+# ============================================================
+# 15.12. SCRIPTS DE RECUPERAÇÃO MANUAIS (SEM BOOT)
+# ============================================================
+print_header "15.12. CONFIGURANDO SCRIPTS MANUAIS (SEM BOOT)"
 
 # Script para reiniciar tudo manualmente
 cat > /usr/local/bin/reiniciar_tudo.sh << 'EOF'
@@ -3746,9 +3822,9 @@ chmod +x /usr/local/bin/reiniciar_tudo.sh
 print_success "✅ Script 'reiniciar_tudo.sh' criado"
 
 # ============================================================
-# 15.12. CRIANDO RESUMO DE RECUPERAÇÃO (COM VARIÁVEIS EXPANDIDAS)
+# 15.13. CRIANDO RESUMO DE RECUPERAÇÃO (COM VARIÁVEIS EXPANDIDAS)
 # ============================================================
-print_header "15.12. CRIANDO RESUMO DE RECUPERAÇÃO"
+print_header "15.13. CRIANDO RESUMO DE RECUPERAÇÃO"
 
 cat > /root/COMANDOS_CGNAT.txt << EOF
 ============================================================
@@ -3776,7 +3852,6 @@ cat > /root/COMANDOS_CGNAT.txt << EOF
 
 🔹 VERIFICAR LOGS
   tail -f /var/log/cgnat/parser.log
-  tail -f /var/log/cgnat/raw.log
   journalctl -u cgnat-parser -f
 
 🔹 TESTAR TELEGRAM
@@ -3789,6 +3864,14 @@ cat > /root/COMANDOS_CGNAT.txt << EOF
 🔹 MONITORAMENTO
   /usr/local/bin/check_space.sh         # Verificar espaço
   /usr/local/bin/verificar_pipe.sh      # Verificar e recriar pipe
+  
+🔹 MONITORAMENTO
+  /usr/local/bin/check_space.sh         # Verificar espaço
+  /usr/local/bin/verificar_pipe.sh      # Verificar e recriar pipe
+  
+🔹 LISTAR CLIENTES SEM IPv6
+
+   cd /tmp && sudo -u postgres psql -d cgnat_logs -c "\copy (SELECT login, nome, ip_privado FROM clientes WHERE ativo = TRUE AND (ipv6_prefix IS NULL OR ipv6_prefix = '') ORDER BY login) TO '/tmp/clientes_sem_ipv6.csv' CSV HEADER"
 
 ============================================================
   SISTEMA INSTALADO EM: $(date '+%d/%m/%Y %H:%M:%S')
@@ -3802,7 +3885,7 @@ print_info "📋 Para visualizar: cat /root/COMANDOS_CGNAT.txt"
 # Script de Monitoramento do /dev/shm
 cat > /usr/local/bin/clean_shm.sh << 'EOF'
 #!/bin/bash
-USO=$(df -h /dev/shm | grep -v Filesystem | awk '{print $5}' | sed 's/%//')
+USO=$(df -P /dev/shm | awk 'NR==2 {print $5}' | tr -d '%')
 
 if [ $USO -gt 90 ]; then
     echo "$(date): /dev/shm com $USO% de uso - limpando..." >> /var/log/cgnat/shm_clean.log
@@ -3816,7 +3899,7 @@ chmod +x /usr/local/bin/clean_shm.sh
 print_success "Scripts criados com sucesso!"
 
 # Script de Monitoramento da saúde do programa
-print_header "15.12. CRIANDO SCRIPT DE MONITORAMENTO"
+print_header "15.14. CRIANDO SCRIPT DE MONITORAMENTO"
 
 cat > /usr/local/bin/monitor_cgnat.sh << 'EOF'
 #!/bin/bash
@@ -3835,9 +3918,9 @@ BOLD='\033[1m'
 
 show_dashboard() {
     clear
-    echo "============================================================"
-    echo "   📊 DASHBOARD CGNAT - $(date '+%d/%m/%Y %H:%M:%S')"
-    echo "============================================================"
+    echo "==============================================================================="
+    echo "               📊 DASHBOARD CGNAT - $(date '+%d/%m/%Y %H:%M:%S')"
+    echo "==============================================================================="
     echo ""
 
     # SERVIÇOS
@@ -3978,11 +4061,12 @@ show_dashboard() {
     fi
 
     echo ""
-    echo "===================================================================="
+    echo "==============================================================================="
     echo "  🔄 Atualiza a cada 5 segundos | Ctrl+C para sair"
     echo ""
-    echo "  ✅ Para retornar ao Dashboard use o comando: monitor_cgnat.sh -d"
-    echo "===================================================================="
+    echo "  ✅ Para retornar ao Dashboard Simples use o comando : monitor_cgnat.sh -c"
+	echo "  ✅ Para retornar ao Dashboard Completo use o comando: monitor_cgnat.sh -d"
+    echo "==============================================================================="
 }
 
 while true; do
@@ -4487,17 +4571,6 @@ print_header "16. AJUSTANDO PERMISSÕES FINAIS"
 chown -R www-data:www-data /var/www/html/cgnat/ 2>/dev/null || true
 chmod -R 755 /var/www/html/cgnat/ 2>/dev/null || true
 chmod 644 /var/www/html/cgnat/*.php 2>/dev/null || true
-
-# ============================================================
-# CORREÇÃO: PERMISSÕES DO RAW.LOG
-# ============================================================
-touch /var/log/cgnat/raw.log
-if getent group adm >/dev/null 2>&1; then
-    chown syslog:adm /var/log/cgnat/raw.log 2>/dev/null || chown root:adm /var/log/cgnat/raw.log
-else
-    chown syslog:syslog /var/log/cgnat/raw.log 2>/dev/null || chown root:root /var/log/cgnat/raw.log
-fi
-chmod 640 /var/log/cgnat/raw.log
 chmod 755 /var/log/cgnat
 
 # ============================================================
@@ -4568,9 +4641,9 @@ echo "============================================================"
 echo ""
 echo "🌐 URL de acesso: http://$IP/"
 echo ""
-echo "🔐 CREDENCIAIS DE ACESSO:"
+echo "🔐 CREDENCIAIS INICIAIS DE ACESSO:"
 echo "   Usuário: admin"
-echo "   Senha: admin123"
+echo "   Senha: 1234"
 echo ""
 echo "📁 DIRETÓRIOS IMPORTANTES:"
 echo "   Banco de dados: /var/lib/postgresql/15/main/"
@@ -4585,7 +4658,7 @@ echo "   Parser: systemctl status cgnat-parser"
 echo "   Apache: systemctl status apache2"
 echo ""
 echo "✅ CORREÇÕES APLICADAS:"
-echo "   ✅ raw.log no DISCO (não em /dev/shm)"
+echo "   ✅ Logs CGNAT em lote direto no PostgreSQL (sem raw.log duplicado)"
 echo "   ✅ Permissões SELECT para o parser"
 echo "   ✅ /dev/shm com 16GB"
 echo "   ✅ Autovacuum otimizado"
