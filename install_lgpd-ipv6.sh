@@ -39,19 +39,19 @@ check_root() {
 # ============================================================
 # CONFIGURAÇÕES
 # ============================================================
-DB_PASS_CGNAT="Abc@00000000"
-DB_PASS_PARSER="Abc@00000000"
-MK_AUTH_IP="172.31.254.2"
+DB_PASS_CGNAT="Wbt@07717125"
+DB_PASS_PARSER="Wbt@07717125"
+MK_AUTH_IP="172.31.255.2"
 MK_AUTH_USER="root"
-MK_AUTH_PASS="000000000@Abcd"
+MK_AUTH_PASS="25077171@Mlss"
 MK_AUTH_DB_PASS="vertrigo"
 MK_AUTH_DB_TABLE="mkradius"
-CISCO_IP="192.168.100.1"
+CISCO_IP="190.196.243.250"
 CISCO_USER="admin"
-CISCO_PASS="Abc00000"
+CISCO_PASS="Wbt077171"
 TIMEZONE="America/Recife"
-TEL_TOKEN="SEU_TOKEN_TELEGRAM"
-TEL_CHAT_ID="SEU_ID_TELEGRAM"
+TEL_TOKEN="8770565011:AAFoGTqjtVb06WFyCvBG-jF_9DDuNSapGik"
+TEL_CHAT_ID="-1003792217019"
 TEL_ENVIO="SIM"
 MAX_TENTATIVAS="3"
 
@@ -3092,67 +3092,62 @@ print_header "CRIANDO SCRIPT DE ALERTA TELEGRAM"
 cat > /usr/local/bin/check_space.sh << EOF
 #!/bin/bash
 # ============================================================
-# ALERTA DE ESPAÇO EM DISCO - CGNAT (TELEGRAM)
+# ALERTA DE ESPAÇO EM DISCO E RESUMO DIÁRIO - IPv6 LGPD (TELEGRAM)
 # ============================================================
 
-# Cores
 VERDE='\033[0;32m'
 VERMELHO='\033[0;31m'
 AMARELO='\033[1;33m'
 AZUL='\033[0;34m'
 NC='\033[0m'
 
-# ============================================================
-# CONFIGURAÇÕES DO TELEGRAM
-# ============================================================
 TELEGRAM_TOKEN="${TEL_TOKEN}"
 TELEGRAM_CHAT_ID="${TEL_CHAT_ID}"
 TELEGRAM_ENVIO="${TEL_ENVIO}"
 MAX_TENTATIVAS="${MAX_TENTATIVAS}"
 
-# ============================================================
-# CONFIGURAÇÕES DE ALERTA
-# ============================================================
 LIMITE_DISCO=75
 LIMITE_SHM=80
 LOG_FILE="/var/log/cgnat/space_alerts.log"
 TEMP_FILE="/tmp/telegram_alert_last.txt"
 
-# ============================================================
-# FUNÇÃO: ENVIAR MENSAGEM AO TELEGRAM
-# ============================================================
+log_msg() {
+    echo "\$(date '+%Y-%m-%d %H:%M:%S') - \$1" >> "\$LOG_FILE"
+}
+
 enviar_telegram() {
     local MENSAGEM="\$1"
     local TENTATIVAS=0
     
     if [ "\$TELEGRAM_ENVIO" = "SIM" ]; then
         while [ \$TENTATIVAS -lt \$MAX_TENTATIVAS ]; do
-            curl -s -X POST "https://api.telegram.org/bot\${TELEGRAM_TOKEN}/sendMessage" \\
+            curl -s -X POST "https://telegram.org{TELEGRAM_TOKEN}/sendMessage" \\
                 -d chat_id="\${TELEGRAM_CHAT_ID}" \\
                 -d text="\${MENSAGEM}" \\
                 -d parse_mode="HTML" > /dev/null 2>&1
             
             if [ \$? -eq 0 ]; then
-                echo -e "\${VERDE}✅ Mensagem enviada ao Telegram\${NC}" | tee -a \$LOG_FILE
+                echo -e "\${VERDE}✅ Mensagem enviada ao Telegram\${NC}"
+                log_msg "✅ Mensagem enviada ao Telegram"
                 return 0
             fi
             
             TENTATIVAS=\$((TENTATIVAS + 1))
-            echo -e "\${AMARELO}⚠️ Tentativa \$TENTATIVAS de \$MAX_TENTATIVAS falhou. Tentando novamente...\${NC}" | tee -a \$LOG_FILE
+            echo -e "\${AMARELO}⚠️ Tentativa \$TENTATIVAS de \$MAX_TENTATIVAS falhou. Tentando novamente...\${NC}"
+            log_msg "⚠️ Tentativa \$TENTATIVAS de \$MAX_TENTATIVAS falhou"
             sleep 2
         done
         
-        echo -e "\${VERMELHO}❌ ERRO: Não foi possível enviar mensagem ao Telegram após \$MAX_TENTATIVAS tentativas\${NC}" | tee -a \$LOG_FILE
+        echo -e "\${VERMELHO}❌ ERRO: Não foi possível enviar mensagem ao Telegram após \$MAX_TENTATIVAS tentativas\${NC}"
+        log_msg "❌ ERRO: Falha ao enviar mensagem ao Telegram após \$MAX_TENTATIVAS tentativas"
         return 1
     else
-        echo -e "\${AMARELO}ℹ️ Envio para Telegram desativado\${NC}" | tee -a \$LOG_FILE
+        echo -e "\${AMARELO}ℹ️ Envio para Telegram desativado\${NC}"
+        log_msg "ℹ️ Envio para Telegram desativado"
         return 0
     fi
 }
 
-# ============================================================
-# FUNÇÃO: GERAR MENSAGEM DE ALERTA
-# ============================================================
 gerar_mensagem() {
     local TIPO="\$1"
     local VALOR1="\$2"
@@ -3160,13 +3155,12 @@ gerar_mensagem() {
     local VALOR3="\$4"
     local VALOR4="\$5"
     local VALOR5="\$6"
-    local VALOR6="\$7"
     local HOST=\$(hostname)
     local DATA=\$(date '+%d/%m/%Y %H:%M:%S')
     
     case "\$TIPO" in
         "DISCO")
-            echo "🚨 ALERTA DE ESPAÇO EM DISCO - CGNAT
+            echo "🚨 ALERTA DE ESPAÇO EM DISCO - IPv6 LGPD
 
 📌 Host: \${HOST}
 🕐 Data/Hora: \${DATA}
@@ -3176,15 +3170,14 @@ gerar_mensagem() {
    Uso: \${VALOR1}% (Limite: \${VALOR2}%)
 
 ⚠️ AÇÃO RECOMENDADA:
-   - Verificar logs antigos
-   - Executar limpeza: /usr/local/bin/clean_old_logs.sh
-   - Verificar partições: monitor_cgnat.sh -c
+   - Verificar logs antigos em /var/log/cgnat/
+   - Verificar backups antigos em /backup/cgnat/
 
 🔗 Dashboard: http://\${HOST}/cgnat/"
             ;;
             
         "SHM")
-            echo "⚠️ ALERTA DE /dev/shm - CGNAT
+            echo "⚠️ ALERTA DE /dev/shm - IPv6 LGPD
 
 📌 Host: \${HOST}
 🕐 Data/Hora: \${DATA}
@@ -3193,45 +3186,11 @@ gerar_mensagem() {
    Uso: \${VALOR1}% (Limite: \${VALOR2}%)
    Detalhe: \${VALOR3}
 
-⚠️ AÇÃO RECOMENDADA:
-   - Verificar arquivos temporários
-   - Executar: /usr/local/bin/clean_shm.sh
-
-🔗 Dashboard: http://\${HOST}/cgnat/"
-            ;;
-            
-        "PARSER")
-            echo "🚨 ALERTA CRÍTICO - PARSER PARADO!
-
-📌 Host: \${HOST}
-🕐 Data/Hora: \${DATA}
-
-⚠️ O parser CGNAT está PARADO!
-
-📊 Status: \${VALOR3}
-
-🔧 AÇÃO AUTOMÁTICA:
-   Sistema tentou reiniciar automaticamente.
-   Verifique o status: systemctl status cgnat-parser
-
-🔗 Dashboard: http://\${HOST}/cgnat/"
-            ;;
-            
-        "PARSER_OK")
-            echo "✅ PARSER RECUPERADO!
-
-📌 Host: \${HOST}
-🕐 Data/Hora: \${DATA}
-
-✅ Parser reiniciado com sucesso!
-
-📊 Status: \${VALOR3}
-
 🔗 Dashboard: http://\${HOST}/cgnat/"
             ;;
             
         "RESUMO")
-            echo "📊 RESUMO DIÁRIO - CGNAT
+            echo "📊 RESUMO DIÁRIO - IPv6 LGPD
 
 📌 Host: \${HOST}
 🕐 Data/Hora: \${DATA}
@@ -3241,39 +3200,29 @@ gerar_mensagem() {
 
 🗄️ BANCO DE DADOS:
    Tamanho: \${VALOR1}
-   Logs hoje: \${VALOR4}
-   Total logs: \${VALOR5}
+   Alocações hoje: \${VALOR4}
+   Prefixos ativos: \${VALOR5}
 
 👥 CLIENTES:
    Total: \${VALOR2}
-
-📊 PARSER:
-   \${VALOR6}
 
 🔗 Dashboard: http://\${HOST}/cgnat/"
             ;;
             
         *)
-            echo "📊 ALERTA CGNAT
+            echo "📊 ALERTA IPv6 LGPD
 
 📌 Host: \${HOST}
 🕐 Data/Hora: \${DATA}
 
-⚠️ Alerta desconhecido
-   Tipo: \${TIPO}
-   Detalhe: \${VALOR3}"
+⚠️ Detalhe: \${VALOR3}"
             ;;
     esac
 }
 
-# ============================================================
-# FUNÇÃO: ENVIAR RESUMO DIÁRIO
-# ============================================================
 enviar_resumo_diario() {
     local FORCAR="\$1"
-    
     HOJE=\$(date +%Y%m%d)
-    ULTIMO_ENVIO=""
     
     if [ "\$FORCAR" != "force" ] && [ -f "\$TEMP_FILE" ]; then
         ULTIMO_ENVIO=\$(cat "\$TEMP_FILE")
@@ -3283,74 +3232,43 @@ enviar_resumo_diario() {
         fi
     fi
     
-    DISCO_INFO=\$(df -h / | tail -1 | awk '{print \$3 " de " \$2 " (" \$5 ")"}')
-    DB_SIZE=\$(sudo -u postgres psql -d cgnat_logs -t -c "SELECT pg_size_pretty(pg_database_size('cgnat_logs'));" 2>/dev/null | xargs)
-    TOTAL_CLIENTES=\$(sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM clientes;" 2>/dev/null | xargs)
-    LOGS_HOJE=\$(sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM cgnat_logs WHERE DATE(data_hora) = CURRENT_DATE;" 2>/dev/null | xargs)
-    TOTAL_LOGS=\$(sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM cgnat_logs;" 2>/dev/null | xargs)
-    ULTIMA_STATS=\$(tail -5 /var/log/cgnat/parser.log 2>/dev/null | grep "Stats:" | tail -1)
+    DISCO_INFO=\$(df -Ph / | awk 'NR==2 {print \$3 " de " \$2 " (" \$5 ")"}')
+    DB_SIZE=\$(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT pg_size_pretty(pg_database_size('cgnat_logs'));" 2>/dev/null | xargs)
+    TOTAL_CLIENTES=\$(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM clientes;" 2>/dev/null | xargs)
+    LOGS_HOJE=\$(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM historico_ipv6 WHERE DATE(data_inicio) = CURRENT_DATE;" 2>/dev/null | xargs)
+    TOTAL_ATIVOS=\$(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM historico_ipv6 WHERE ativo = TRUE;" 2>/dev/null | xargs)
     
-    MENSAGEM=\$(gerar_mensagem "RESUMO" "\$DB_SIZE" "\$TOTAL_CLIENTES" "\$DISCO_INFO" "\$LOGS_HOJE" "\$TOTAL_LOGS" "\$ULTIMA_STATS")
-    
+    MENSAGEM=\$(gerar_mensagem "RESUMO" "\$DB_SIZE" "\$TOTAL_CLIENTES" "\$DISCO_INFO" "\$LOGS_HOJE" "\$TOTAL_ATIVOS")
     enviar_telegram "\$MENSAGEM"
-    
     echo "\$HOJE" > "\$TEMP_FILE"
 }
 
-# ============================================================
-# FUNÇÃO: VERIFICAR E ALERTAR
-# ============================================================
 verificar_espaco() {
-    echo "========================================" >> \$LOG_FILE
-    echo "\$(date): Verificando espaço..." >> \$LOG_FILE
+    log_msg "========================================"
+    log_msg "Verificando espaço em disco..."
     
-    USO_DISCO=\$(df -h / | tail -1 | awk '{print \$5}' | sed 's/%//')
-    DISCO_INFO=\$(df -h / | tail -1 | awk '{print \$3 " de " \$2}')
+    USO_DISCO=\$(df -P / | awk 'NR==2 {print \$5}' | tr -d '%')
+    DISCO_INFO=\$(df -Ph / | awk 'NR==2 {print \$3 " de " \$2}')
     
-    if [ \$USO_DISCO -gt \$LIMITE_DISCO ]; then
-        echo -e "\${VERMELHO}⚠️ ALERTA: Disco em \${USO_DISCO}%\${NC}" >> \$LOG_FILE
+    if [ -n "\$USO_DISCO" ] && [ "\$USO_DISCO" -gt "\$LIMITE_DISCO" ]; then
+        log_msg "⚠️ ALERTA: Disco em \${USO_DISCO}%"
         MENSAGEM=\$(gerar_mensagem "DISCO" "\$USO_DISCO" "\$LIMITE_DISCO" "\$DISCO_INFO")
         enviar_telegram "\$MENSAGEM"
     else
-        echo -e "\${VERDE}✅ Disco: \${USO_DISCO}% (OK)\${NC}" >> \$LOG_FILE
+        log_msg "✅ Disco: \${USO_DISCO}% (OK)"
     fi
     
-    USO_SHM=\$(df -h /dev/shm | tail -1 | awk '{print \$5}' | sed 's/%//')
-    SHM_INFO=\$(df -h /dev/shm | tail -1 | awk '{print \$3 " de " \$2}')
+    USO_SHM=\$(df -P /dev/shm | awk 'NR==2 {print \$5}' | tr -d '%')
+    SHM_INFO=\$(df -Ph /dev/shm | awk 'NR==2 {print \$3 " de " \$2}')
     
-    if [ \$USO_SHM -gt \$LIMITE_SHM ]; then
-        echo -e "\${VERMELHO}⚠️ ALERTA: /dev/shm em \${USO_SHM}%\${NC}" >> \$LOG_FILE
+    if [ -n "\$USO_SHM" ] && [ "\$USO_SHM" -gt "\$LIMITE_SHM" ]; then
+        log_msg "⚠️ ALERTA: /dev/shm em \${USO_SHM}%"
         MENSAGEM=\$(gerar_mensagem "SHM" "\$USO_SHM" "\$LIMITE_SHM" "\$SHM_INFO")
         enviar_telegram "\$MENSAGEM"
     else
-        echo -e "\${VERDE}✅ /dev/shm: \${USO_SHM}% (OK)\${NC}" >> \$LOG_FILE
+        log_msg "✅ /dev/shm: \${USO_SHM}% (OK)"
     fi
-    
-    if ! systemctl is-active --quiet cgnat-parser; then
-        echo -e "\${VERMELHO}❌ PARSER PARADO!\${NC}" >> \$LOG_FILE
-        MENSAGEM=\$(gerar_mensagem "PARSER" "" "" "Parser está PARADO! Reiniciando...")
-        enviar_telegram "\$MENSAGEM"
-        
-        systemctl restart cgnat-parser
-        sleep 5
-        
-        if systemctl is-active --quiet cgnat-parser; then
-            echo -e "\${VERDE}✅ Parser reiniciado com sucesso\${NC}" >> \$LOG_FILE
-            MENSAGEM=\$(gerar_mensagem "PARSER_OK" "" "" "Parser reiniciado com sucesso!")
-            enviar_telegram "\$MENSAGEM"
-        else
-            echo -e "\${VERMELHO}❌ FALHA AO REINICIAR PARSER!\${NC}" >> \$LOG_FILE
-            MENSAGEM=\$(gerar_mensagem "PARSER" "" "" "FALHA ao reiniciar parser! Verifique manualmente.")
-            enviar_telegram "\$MENSAGEM"
-        fi
-    fi
-    
-    echo "========================================" >> \$LOG_FILE
 }
-
-# ============================================================
-# MAIN
-# ============================================================
 
 mkdir -p /var/log/cgnat
 
@@ -3363,7 +3281,7 @@ case "\$1" in
         ;;
     --test|test)
         echo -e "\${AZUL}🧪 TESTE DE ENVIO AO TELEGRAM\${NC}"
-        enviar_telegram "🧪 Teste de conexão - CGNAT%0A%0ASistema funcionando!%0AHost: \$(hostname)%0AData: \$(date)"
+        enviar_telegram "🧪 Teste de conexão - IPv6 LGPD%0A%0ASistema funcionando!%0AHost: \$(hostname)%0AData: \$(date)"
         ;;
     *)
         verificar_espaco
@@ -3372,7 +3290,7 @@ esac
 EOF
 
 chmod +x /usr/local/bin/check_space.sh
-print_success "Script de alerta Telegram criado com sucesso!"
+print_success "Script de alerta Telegram IPv6 criado com sucesso!"
 
 # ============================================================
 # 15.5. EXECUTAR SINCRONIZAÇÃO INICIAL MKAUTH
