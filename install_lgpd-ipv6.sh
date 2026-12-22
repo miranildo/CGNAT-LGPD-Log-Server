@@ -201,14 +201,21 @@ else
         DEBIAN_VERSION="13"
         DEBIAN_CODENAME="trixie"
     else
-        DEBIAN_VERSION="12"
-        DEBIAN_CODENAME="bookworm"
+        DEBIAN_VERSION="13"
+        DEBIAN_CODENAME="trixie"
     fi
 fi
 
 print_info "Detectado Debian ${DEBIAN_VERSION} (${DEBIAN_CODENAME})"
 
-# Instalar pacotes base
+# Garantir repositório PGDG antes de instalar o PostgreSQL 15
+mkdir -p /usr/share/keyrings
+if [ ! -f /usr/share/keyrings/pgdg.gpg ]; then
+    curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | gpg --dearmor -o /usr/share/keyrings/pgdg.gpg 2>/dev/null || true
+fi
+echo "deb [signed-by=/usr/share/keyrings/pgdg.gpg] https://apt.postgresql.org/pub/repos/apt ${DEBIAN_CODENAME}-pgdg main" > /etc/apt/sources.list.d/pgdg.list
+
+# Instalar pacotes base (sem rsyslog, com postgresql-15 fixo)
 print_info "Instalando pacotes base..."
 apt update
 apt install -y \
@@ -216,9 +223,9 @@ apt install -y \
     wget curl vim htop net-tools \
     build-essential \
     gnupg \
-    python3 python3-pip python3-venv \
-    postgresql postgresql-contrib \
-    rsyslog logrotate \
+    python3 python3-pip python3-venv python3-psycopg2 \
+    postgresql-15 postgresql-client-15 \
+    logrotate \
     apache2 \
     sshpass \
     default-mysql-client \
@@ -238,18 +245,7 @@ print_success "Pacotes base instalados"
 # Instalar mysql_fdw
 print_info "Instalando postgresql-15-mysql-fdw..."
 if ! dpkg -l 2>/dev/null | grep -q "postgresql-15-mysql-fdw"; then
-    case "${DEBIAN_VERSION}" in
-        12|bookworm)
-            apt install -y postgresql-15-mysql-fdw
-            ;;
-        *)
-            mkdir -p /usr/share/keyrings
-            curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | gpg --dearmor -o /usr/share/keyrings/pgdg.gpg 2>/dev/null || wget -q -O - https://www.postgresql.org/media/keys/ACCC4CF8.asc | apt-key add -
-            echo "deb [signed-by=/usr/share/keyrings/pgdg.gpg] https://apt.postgresql.org/pub/repos/apt ${DEBIAN_CODENAME}-pgdg main" > /etc/apt/sources.list.d/pgdg.list
-            apt update
-            apt install -y postgresql-15-mysql-fdw
-            ;;
-    esac
+    apt install -y postgresql-15-mysql-fdw
 fi
 
 print_success "Pacotes instalados"
