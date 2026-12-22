@@ -1029,7 +1029,7 @@ require_once 'functions.php';
 
 $db = getDBConnection();
 
-$stmt = $db->query("SELECT total FROM vw_cgnat_logs_count");
+$stmt = $db->query("SELECT COUNT(*) FROM historico_ipv6");
 $total_logs = $stmt->fetchColumn();
 
 $stmt = $db->query("SELECT COUNT(*) FROM clientes");
@@ -1039,7 +1039,7 @@ $stmt = $db->query("SELECT COUNT(*) FROM lgpd_audit WHERE DATE(data_consulta) = 
 $consultas_hoje = $stmt->fetchColumn();
 
 // Buscar espaço em disco
-$disco_info = shell_exec("df -h / | grep -v Filesystem | awk '{print $2,$3,$4,$5}'");
+$disco_info = shell_exec("df -Ph / | awk 'NR==2 {print $2,$3,$4,$5}'");
 $disco_parts = preg_split('/\s+/', trim($disco_info));
 $disco_total = $disco_parts[0] ?? 'N/A';
 $disco_usado = $disco_parts[1] ?? 'N/A';
@@ -1302,7 +1302,7 @@ include 'menu.php';
         <div class="header-index">
             <div class="welcome">
                 <h1>👋 Bem-vindo, <span class="user"><?php echo htmlspecialchars($_SESSION['nome_completo']); ?></span></h1>
-                <p>Sistema de Consulta CGNAT para atendimento à LGPD.</p>
+                <p>Sistema de Consulta de Histórico IPv6 para atendimento à LGPD.</p>
                 <div class="perfil">Perfil: <strong><?php echo htmlspecialchars($_SESSION['perfil']); ?></strong></div>
                 <!-- ============================================================
                      COMENTAR ESTE BLOCO - HEADER (UPTIME)
@@ -1342,7 +1342,7 @@ include 'menu.php';
             </div>
             <div class="card card-vermelho">
                 <div class="numero" id="total_logs"><?php echo number_format($total_logs); ?></div>
-                <div class="label">📊 Total de Logs CGNAT</div>
+                <div class="label">📊 Registros Histórico IPv6</div>
             </div>
             <div class="card card-amarelo">
                 <div class="numero"><?php echo number_format($total_clientes); ?></div>
@@ -1696,145 +1696,45 @@ require_once 'functions.php';
 
 date_default_timezone_set('America/Recife');
 
-function identificarTipoIP($ip) {
-    if (empty($ip)) {
-        return ['tipo' => 'desconhecido', 'label' => 'Desconhecido', 'class' => ''];
-    }
-    
-    $ip_long = ip2long($ip);
-    if ($ip_long === false) {
-        return ['tipo' => 'invalido', 'label' => 'IP Inválido', 'class' => ''];
-    }
-    
-    if ($ip_long >= ip2long('100.64.0.0') && $ip_long <= ip2long('100.127.255.255')) {
-        return ['tipo' => 'cgnat', 'label' => 'IPv4 CGNAT', 'class' => 'badge-cgnat'];
-    }
-    
-    if ($ip_long >= ip2long('10.0.0.0') && $ip_long <= ip2long('10.255.255.255')) {
-        return ['tipo' => 'privado', 'label' => 'IPv4 Privado', 'class' => 'badge-privado'];
-    }
-    
-    if ($ip_long >= ip2long('172.16.0.0') && $ip_long <= ip2long('172.31.255.255')) {
-        return ['tipo' => 'privado', 'label' => 'IPv4 Privado', 'class' => 'badge-privado'];
-    }
-    
-    if ($ip_long >= ip2long('192.168.0.0') && $ip_long <= ip2long('192.168.255.255')) {
-        return ['tipo' => 'privado', 'label' => 'IPv4 Privado', 'class' => 'badge-privado'];
-    }
-    
-    if ($ip_long >= ip2long('127.0.0.0') && $ip_long <= ip2long('127.255.255.255')) {
-        return ['tipo' => 'loopback', 'label' => 'Loopback', 'class' => 'badge-loopback'];
-    }
-    
-    if ($ip_long >= ip2long('169.254.0.0') && $ip_long <= ip2long('169.254.255.255')) {
-        return ['tipo' => 'linklocal', 'label' => 'Link-local', 'class' => 'badge-linklocal'];
-    }
-    
-    return ['tipo' => 'publico', 'label' => 'IPv4 Público', 'class' => 'badge-publico'];
-}
-
 $resultados = null;
 $total = 0;
 $mensagem = '';
 $cliente_nome = '';
 $ip_privado = '';
 $ipv6_prefix = '';
-$log_data_hora = '';
-$log_acao = '';
-$log_destino = '';
-$log_protocolo = '';
 $cliente_encontrado = false;
 $cliente_login = '';
-$tipo_ip_info = null;
 
 $data_atual = date('Y-m-d');
 
-if ($_SERVER['REQUEST_METHOD'] === 'GET' && (isset($_GET['ip_publico']) || isset($_GET['ipv6_busca']))) {
-    $_POST['ip_publico'] = $_GET['ip_publico'] ?? '';
-    $_POST['porta'] = $_GET['porta'] ?? '';
+if ($_SERVER['REQUEST_METHOD'] === 'GET' && (isset($_GET['ipv6_busca']) || isset($_GET['cliente_busca']))) {
     $_POST['ipv6_busca'] = $_GET['ipv6_busca'] ?? '';
+    $_POST['cliente_busca'] = $_GET['cliente_busca'] ?? '';
     $_POST['data_inicio'] = $_GET['data_inicio'] ?? $data_atual;
     $_POST['data_fim'] = $_GET['data_fim'] ?? $data_atual;
     $_POST['hora_inicio'] = $_GET['hora_inicio'] ?? '00:00';
     $_POST['hora_fim'] = $_GET['hora_fim'] ?? '23:59';
     $_POST['motivo'] = $_GET['motivo'] ?? 'Reabertura de consulta';
     $_POST['protocolo'] = $_GET['protocolo'] ?? '';
-    
     $_SERVER['REQUEST_METHOD'] = 'POST';
 }
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && !isset($_POST['acao_particao'])) {
-    $ip_publico = trim($_POST['ip_publico'] ?? '');
-    $porta = trim($_POST['porta'] ?? '');
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $ipv6_busca = trim($_POST['ipv6_busca'] ?? '');
+    $cliente_busca = trim($_POST['cliente_busca'] ?? '');
     $data_inicio = $_POST['data_inicio'] . ' ' . ($_POST['hora_inicio'] ?? '00:00:00');
     $data_fim = $_POST['data_fim'] . ' ' . ($_POST['hora_fim'] ?? '23:59:59');
-    $motivo = $_POST['motivo'] ?? 'Consulta LGPD';
+    $motivo = $_POST['motivo'] ?? 'Consulta LGPD IPv6';
     $protocolo = $_POST['protocolo'] ?? '';
     
-    if (empty($ip_publico) && empty($ipv6_busca)) {
-        $mensagem = '⚠️ Preencha pelo menos o IP Público + Porta, ou o IPv6.';
-    } elseif (!empty($ip_publico) && empty($porta)) {
-        $mensagem = '⚠️ Se informar o IP Público, a Porta Pública é obrigatória.';
+    if (empty($ipv6_busca) && empty($cliente_busca)) {
+        $mensagem = '⚠️ Informe o Endereço/Prefixo IPv6 ou o Login/Nome do cliente.';
     } else {
         try {
             $db = getDBConnection();
-            
-            if (!empty($ip_publico) && !empty($porta)) {
-                $sql = "
-                    SELECT 
-                        c.data_hora,
-                        c.acao,
-                        c.ip_privado,
-                        c.porta_privada,
-                        c.ip_publico,
-                        c.porta_publica,
-                        c.ip_destino,
-                        c.porta_destino,
-                        c.protocolo,
-                        c.ipv6_cliente,
-                        COALESCE(cl.nome, c.login) as cliente_nome,
-                        c.login as cliente_login,
-                        cl.ipv6_prefix,
-                        cl.nome as cliente_nome_real
-                    FROM cgnat_logs c
-                    LEFT JOIN clientes cl ON c.login = cl.login
-                    WHERE c.ip_publico = ?::inet 
-                    AND c.porta_publica = ?
-                    AND c.data_hora BETWEEN ? AND ?
-                    ORDER BY c.data_hora DESC 
-                    LIMIT 1000
-                ";
-                
-                $params = [$ip_publico, (int)$porta, $data_inicio, $data_fim];
-                $stmt = $db->prepare($sql);
-                $stmt->execute($params);
-                $resultados = $stmt->fetchAll(PDO::FETCH_ASSOC);
-                $total = count($resultados);
-                
-                if ($total > 0) {
-                    $primeiro = $resultados[0];
-                    $cliente_nome = $primeiro['cliente_nome'] ?? 'Nao identificado';
-                    $cliente_login = $primeiro['cliente_login'] ?? '';
-                    $ip_privado = $primeiro['ip_privado'] ?? null;
-                    $ipv6_prefix = $primeiro['ipv6_prefix'] ?? null;
-                    $log_data_hora = $primeiro['data_hora'] ?? null;
-                    $log_acao = $primeiro['acao'] ?? null;
-                    $log_destino = ($primeiro['ip_destino'] ?? '') . ':' . ($primeiro['porta_destino'] ?? '');
-                    $log_protocolo = $primeiro['protocolo'] ?? null;
-                    $cliente_encontrado = true;
-                    
-                    if ($ip_privado) {
-                        $tipo_ip_info = identificarTipoIP($ip_privado);
-                    }
-                }
-                
-                $mensagem = $total > 0 ? "✅ Encontrados {$total} registros CGNAT." : '⚠️ Nenhum registro CGNAT encontrado.';
-            }
+            $ip_consultado = null;
             
             if (!empty($ipv6_busca)) {
-                $ipv6_normalizado = $ipv6_busca;
-                
                 $ipv6_clean = preg_replace('/\/\d+$/', '', $ipv6_busca);
                 
                 if (strpos($ipv6_clean, '::') !== false) {
@@ -1851,159 +1751,109 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !isset($_POST['acao_particao'])) {
                 }
                 
                 $prefixo_parts = array_slice($parts, 0, 4);
-                $prefixo = implode(':', $prefixo_parts) . '::/56';
-                $ipv6_normalizado = $prefixo;
+                $ipv6_normalizado = implode(':', $prefixo_parts) . '::/56';
+                $ip_consultado = $ipv6_normalizado;
                 
                 $sql = "
                     SELECT 
                         h.login,
                         h.ipv6_prefix,
+                        h.ipv6_address,
                         h.data_inicio,
                         h.data_fim,
                         h.ativo,
                         c.nome,
-                        c.ip_privado,
-                        c.ipv6_address
+                        c.ip_privado
                     FROM historico_ipv6 h
                     LEFT JOIN clientes c ON h.login = c.login
                     WHERE UPPER(h.ipv6_prefix) = UPPER(?)
                     AND h.data_inicio <= ?
                     AND (h.data_fim IS NULL OR h.data_fim >= ?)
-                    LIMIT 1
+                    ORDER BY h.data_inicio DESC
                 ";
                 
                 $stmt = $db->prepare($sql);
                 $stmt->execute([$ipv6_normalizado, $data_fim, $data_inicio]);
-                $historico = $stmt->fetch(PDO::FETCH_ASSOC);
+                $resultados = $stmt->fetchAll(PDO::FETCH_ASSOC);
+                $total = count($resultados);
                 
-                if ($historico) {
+                if ($total > 0) {
+                    $primeiro = $resultados[0];
                     $cliente_encontrado = true;
-                    $cliente_login = $historico['login'] ?? '';
-                    $cliente_nome = $historico['nome'] ?? $cliente_login;
-                    $ip_privado = $historico['ip_privado'] ?? null;
-                    $ipv6_prefix = $historico['ipv6_prefix'] ?? null;
-                    
-                    if ($ip_privado) {
-                        $tipo_ip_info = identificarTipoIP($ip_privado);
-                    }
-                    
-                    if ($ip_privado) {
-                        $sql_logs = "
-                            SELECT 
-                                data_hora,
-                                acao,
-                                ip_publico,
-                                porta_publica,
-                                ip_destino,
-                                porta_destino,
-                                protocolo,
-                                ipv6_cliente
-                            FROM cgnat_logs
-                            WHERE ip_privado = ?::inet
-                            AND data_hora BETWEEN ? AND ?
-                            ORDER BY data_hora DESC
-                            LIMIT 50
-                        ";
-                        $stmt_logs = $db->prepare($sql_logs);
-                        $stmt_logs->execute([$ip_privado, $data_inicio, $data_fim]);
-                        $resultados = $stmt_logs->fetchAll(PDO::FETCH_ASSOC);
-                        $total = count($resultados);
-                    } else {
-                        $resultados = [];
-                        $total = 0;
-                    }
-                    
-                    $periodo = date('d/m/Y H:i', strtotime($historico['data_inicio']));
-                    if ($historico['data_fim']) {
-                        $periodo .= " até " . date('d/m/Y H:i', strtotime($historico['data_fim']));
-                    } else {
-                        $periodo .= " até o momento";
-                    }
+                    $cliente_login = $primeiro['login'] ?? '';
+                    $cliente_nome = $primeiro['nome'] ?? $cliente_login;
+                    $ip_privado = $primeiro['ip_privado'] ?? null;
+                    $ipv6_prefix = $primeiro['ipv6_prefix'] ?? $ipv6_normalizado;
                     
                     $mensagem = "✅ Cliente identificado por IPv6: <strong>" . htmlspecialchars($cliente_nome) . "</strong>";
                     $mensagem .= " | Login: <code>" . htmlspecialchars($cliente_login) . "</code>";
                     $mensagem .= " | Prefixo: <code>" . htmlspecialchars($ipv6_prefix) . "</code>";
-                    $mensagem .= "<br>📅 Período do prefixo: " . $periodo;
-                    
-                    if ($total > 0) {
-                        $mensagem .= "<br>📊 Possui {$total} registros CGNAT no período consultado.";
-                    } else {
-                        $mensagem .= "<br>ℹ️ Cliente não possui logs CGNAT no período consultado.";
-                    }
-                    
                 } else {
                     $cliente_encontrado = false;
-                    $cliente_nome = 'NAO IDENTIFICADO - Cliente sem IPv6 no período';
-                    $cliente_login = '';
-                    $ip_privado = null;
+                    $cliente_nome = 'NAO IDENTIFICADO - Sem registro IPv6 no período';
                     $ipv6_prefix = $ipv6_normalizado;
-                    $tipo_ip_info = null;
-                    $resultados = [];
-                    $total = 0;
-                    $mensagem = "⚠️ Nenhum cliente encontrado com o prefixo IPv6: <code>" . htmlspecialchars($ipv6_normalizado) . "</code>";
-                    $mensagem .= "<br><small>Verifique se o cliente usou este prefixo no período consultado.</small>";
-                    $mensagem .= "<br><small>O prefixo pode ter sido atribuído depois desta data.</small>";
+                    $mensagem = "⚠️ Nenhum cliente encontrado com o prefixo IPv6: <code>" . htmlspecialchars($ipv6_normalizado) . "</code> no período informado.";
+                }
+            } elseif (!empty($cliente_busca)) {
+                $sql = "
+                    SELECT 
+                        h.login,
+                        h.ipv6_prefix,
+                        h.ipv6_address,
+                        h.data_inicio,
+                        h.data_fim,
+                        h.ativo,
+                        c.nome,
+                        c.ip_privado
+                    FROM historico_ipv6 h
+                    LEFT JOIN clientes c ON h.login = c.login
+                    WHERE (LOWER(h.login) LIKE LOWER(?) OR LOWER(c.nome) LIKE LOWER(?))
+                    AND h.data_inicio <= ?
+                    AND (h.data_fim IS NULL OR h.data_fim >= ?)
+                    ORDER BY h.data_inicio DESC
+                    LIMIT 200
+                ";
+                $termo = '%' . $cliente_busca . '%';
+                $stmt = $db->prepare($sql);
+                $stmt->execute([$termo, $termo, $data_fim, $data_inicio]);
+                $resultados = $stmt->fetchAll(PDO::FETCH_ASSOC);
+                $total = count($resultados);
+                
+                if ($total > 0) {
+                    $primeiro = $resultados[0];
+                    $cliente_encontrado = true;
+                    $cliente_login = $primeiro['login'] ?? '';
+                    $cliente_nome = $primeiro['nome'] ?? $cliente_login;
+                    $ip_privado = $primeiro['ip_privado'] ?? null;
+                    $ipv6_prefix = $primeiro['ipv6_prefix'] ?? null;
+                    $ip_consultado = $ipv6_prefix;
+                    $mensagem = "✅ Encontrados {$total} registros de alocação IPv6 para <strong>" . htmlspecialchars($cliente_nome) . "</strong>.";
+                } else {
+                    $cliente_nome = 'NAO IDENTIFICADO';
+                    $mensagem = "⚠️ Nenhum registro IPv6 encontrado para o cliente informado no período.";
                 }
             }
             
-            $ip_publico_sql = !empty($ip_publico) ? $ip_publico : null;
-            $porta_sql = !empty($porta) ? (int)$porta : null;
-            $ip_privado_sql = !empty($ip_privado) ? $ip_privado : null;
-            $ipv6_prefix_sql = !empty($ipv6_prefix) ? $ipv6_prefix : null;
             $ip_origem = !empty($_SERVER['REMOTE_ADDR']) ? $_SERVER['REMOTE_ADDR'] : null;
-            
-            if (!empty($ipv6_busca)) {
-                $ip_consultado = $ipv6_normalizado;
-                $porta_sql = null;
-            } else {
-                $ip_consultado = $ip_publico_sql;
-            }
-            
-            $log_data_hora_sql = !empty($log_data_hora) ? $log_data_hora : null;
-            $log_acao_sql = !empty($log_acao) ? $log_acao : null;
-            $log_destino_sql = !empty($log_destino) ? $log_destino : null;
-            $log_protocolo_sql = !empty($log_protocolo) ? $log_protocolo : null;
-            
             $stmt = $db->prepare("
                 INSERT INTO lgpd_audit (
-                    usuario, 
-                    ip_consultado, 
-                    porta_consultada, 
-                    motivo, 
-                    protocolo_judicial,
-                    ip_privado,
-                    cliente_nome,
-                    ipv6_cliente,
-                    log_data_hora,
-                    log_acao,
-                    log_destino,
-                    log_protocolo,
-                    resultado_registros,
-                    ip_origem_consulta,
-                    user_agent
-                ) VALUES (?, ?::inet, ?, ?, ?, ?::inet, ?, ?::inet, ?, ?, ?, ?, ?, ?::inet, ?)
+                    usuario, ip_consultado, motivo, protocolo_judicial,
+                    ip_privado, cliente_nome, ipv6_cliente,
+                    resultado_registros, ip_origem_consulta, user_agent
+                ) VALUES (?, ?::inet, ?, ?, ?::inet, ?, ?::inet, ?, ?::inet, ?)
             ");
             $stmt->execute([
                 $_SESSION['usuario'],
                 $ip_consultado,
-                $porta_sql,
                 $motivo,
                 $protocolo,
-                $ip_privado_sql,
+                $ip_privado ?: null,
                 $cliente_nome ?: 'Nao identificado',
-                $ipv6_prefix_sql,
-                $log_data_hora_sql,
-                $log_acao_sql,
-                $log_destino_sql,
-                $log_protocolo_sql,
+                $ipv6_prefix ?: null,
                 $total,
                 $ip_origem,
                 $_SERVER['HTTP_USER_AGENT'] ?? null
             ]);
-            
-            if (empty($mensagem)) {
-                $mensagem = $total > 0 ? "✅ Encontrados {$total} registros." : '⚠️ Nenhum registro encontrado.';
-            }
             
         } catch (Exception $e) {
             $mensagem = "❌ Erro: " . $e->getMessage();
@@ -2012,21 +1862,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !isset($_POST['acao_particao'])) {
 }
 
 include 'menu.php';
-$msg_particao = '';
-if (($_SESSION['perfil'] ?? '') === 'admin' && isset($_POST['acao_particao'], $_POST['mes_particao'])) {
-    $acao_p = $_POST['acao_particao'] === 'restaurar' ? 'restaurar' : 'remover';
-    $mes_p = preg_replace('/[^0-9_]/', '', $_POST['mes_particao']);
-    $msg_particao = trim((string)shell_exec("sudo /usr/local/bin/gerenciar_particao_web.sh " . escapeshellarg($acao_p) . " " . escapeshellarg($mes_p) . " 2>&1"));
-}
-$arquivos_mensais = glob('/backup/cgnat/mensal/cgnat_logs_*.dump') ?: [];
-$particoes_ativas = getDBConnection()->query("SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename LIKE 'cgnat_logs_20%'")->fetchAll(PDO::FETCH_COLUMN);
 ?>
 <!DOCTYPE html>
 <html>
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Consulta CGNAT - LGPD</title>
+    <title>Consulta IPv6 - LGPD</title>
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
@@ -2038,8 +1880,8 @@ $particoes_ativas = getDBConnection()->query("SELECT tablename FROM pg_tables WH
         .row { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
         .form-group { margin-bottom: 20px; }
         label { display: block; font-weight: 600; margin-bottom: 5px; color: #555; }
-        input, select { width: 100%; padding: 12px; border: 2px solid #e0e0e0; border-radius: 8px; font-size: 14px; }
-        input:focus, select:focus { border-color: #667eea; outline: none; }
+        input { width: 100%; padding: 12px; border: 2px solid #e0e0e0; border-radius: 8px; font-size: 14px; }
+        input:focus { border-color: #667eea; outline: none; }
         .btn { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; border: none; padding: 15px 40px; border-radius: 8px; font-size: 16px; font-weight: 600; cursor: pointer; }
         .btn:hover { opacity: 0.9; transform: translateY(-2px); }
         .btn-danger { background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%); }
@@ -2050,148 +1892,39 @@ $particoes_ativas = getDBConnection()->query("SELECT tablename FROM pg_tables WH
         tr:hover { background: #f8f9fa; }
         .badge { display: inline-block; padding: 3px 10px; border-radius: 20px; font-size: 12px; font-weight: 600; }
         .badge-success { background: #d4edda; color: #155724; }
-        .badge-danger { background: #f8d7da; color: #721c24; }
         .badge-info { background: #cce5ff; color: #004085; }
-        .badge-warning { background: #fff3cd; color: #856404; }
-        .badge-cgnat { background: #fff3e0; color: #e65100; }
-        .badge-publico { background: #e3f2fd; color: #0d47a1; }
-        .badge-privado { background: #f3e5f5; color: #4a148c; }
-        .badge-loopback { background: #fce4ec; color: #880e4f; }
-        .badge-linklocal { background: #e0f7fa; color: #006064; }
         .badge-ipv6 { background: #d1ecf1; color: #0c5460; padding: 3px 10px; border-radius: 20px; font-size: 12px; font-weight: 600; display: inline-block; font-family: monospace; }
-        .badge-cliente { background: #e8f5e9; color: #2e7d32; padding: 6px 16px; border-radius: 20px; font-size: 15px; font-weight: 700; display: inline-block; }
-        .badge-nao-identificado { background: #fce4ec; color: #c62828; padding: 6px 16px; border-radius: 20px; font-size: 15px; font-weight: 700; display: inline-block; }
         .alert { padding: 15px; border-radius: 8px; margin-bottom: 20px; }
         .alert-success { background: #d4edda; color: #155724; border: 1px solid #c3e6cb; }
         .alert-danger { background: #f8d7da; color: #721c24; border: 1px solid #f5c6cb; }
         .alert-warning { background: #fff3cd; color: #856404; border: 1px solid #ffeeba; }
         .alert-info { background: #cce5ff; color: #004085; border: 1px solid #b8d4f0; }
-        .client-info { 
-            background: linear-gradient(135deg, #e8f5e9 0%, #c8e6c9 100%);
-            padding: 20px; 
-            border-radius: 12px; 
-            margin: 15px 0; 
-            border-left: 6px solid #2e7d32;
-            box-shadow: 0 2px 8px rgba(0,0,0,0.08);
-        }
+        .client-info { background: linear-gradient(135deg, #e8f5e9 0%, #c8e6c9 100%); padding: 20px; border-radius: 12px; margin: 15px 0; border-left: 6px solid #2e7d32; }
         .client-info h3 { color: #1b5e20; margin: 0; font-size: 20px; }
         .client-info p { margin-top: 8px; color: #2e7d32; font-size: 15px; }
-        .client-info .destaque { font-weight: 700; color: #1b5e20; }
-        .client-info .label-info { 
-            display: inline-block; 
-            background: rgba(255,255,255,0.6); 
-            padding: 2px 10px; 
-            border-radius: 4px; 
-            font-size: 12px;
-            color: #1b5e20;
-        }
-        .client-info .ip-badge {
-            display: inline-block;
-            padding: 2px 10px;
-            border-radius: 4px;
-            font-size: 12px;
-            font-weight: 600;
-        }
-        .text-muted { color: #999; }
         .info-required { font-size: 12px; color: #888; margin-top: 5px; }
         .divisor { border-top: 2px dashed #dee2e6; margin: 20px 0; }
-        .tipo-consulta { 
-            display: inline-block; 
-            padding: 4px 12px; 
-            border-radius: 20px; 
-            font-size: 12px; 
-            font-weight: 600;
-            background: #e3f2fd;
-            color: #0d47a1;
-        }
-        .cliente-encontrado { 
-            display: inline-block; 
-            padding: 4px 12px; 
-            border-radius: 20px; 
-            font-size: 12px; 
-            font-weight: 600;
-            background: #e8f5e9;
-            color: #1b5e20;
-        }
-        .cliente-nao-encontrado { 
-            display: inline-block; 
-            padding: 4px 12px; 
-            border-radius: 20px; 
-            font-size: 12px; 
-            font-weight: 600;
-            background: #fce4ec;
-            color: #c62828;
-        }
-        @media (max-width: 768px) { 
-            .row { grid-template-columns: 1fr; }
-            table { font-size: 12px; }
-            th, td { padding: 6px; }
-        }
+        @media (max-width: 768px) { .row { grid-template-columns: 1fr; } }
     </style>
 </head>
 <body>
     <div class="container">
-        <h1>🔍 Consulta CGNAT - LGPD</h1>
-		
-		<?php if (($_SESSION['perfil'] ?? '') === 'admin' && (!empty($arquivos_mensais) || $msg_particao)): ?>
-<div class="alert alert-info">
-    <strong>🗄️ Histórico Arquivado:</strong>
-    <?php if ($msg_particao) echo '<div>' . htmlspecialchars($msg_particao) . '</div>'; ?>
-    <?php foreach ($arquivos_mensais as $arq):
-        preg_match('/(20\d{2}_\d{2})\.dump$/', basename($arq), $m); $mes = $m[1] ?? ''; if (!$mes) continue;
-        $online = in_array("cgnat_logs_$mes", $particoes_ativas);
-        $fixo = in_array($mes, [date('Y_m'), date('Y_m', strtotime('-1 month'))]); ?>
-        <form method="POST" style="display:inline-block;margin:6px 8px 0 0;background:#fff;padding:6px 10px;border-radius:6px;">
-            <input type="hidden" name="mes_particao" value="<?= $mes ?>">
-            <span><?= str_replace('_', '/', $mes) ?> (<?= round(filesize($arq)/1048576, 1) ?> MB)</span>
-            <?php if (!$online): ?><button type="submit" name="acao_particao" value="restaurar">Restaurar</button>
-            <?php elseif (!$fixo): ?><button type="submit" name="acao_particao" value="remover">Remover do Banco</button>
-            <?php else: ?><span>(Online)</span><?php endif; ?>
-        </form>
-    <?php endforeach; ?>
-</div>
-<?php endif; ?>
+        <h1>🌐 Consulta Histórico IPv6 - LGPD</h1>
         
         <?php if ($mensagem): ?>
-        <div class="alert alert-<?php 
-            echo strpos($mensagem, 'Nenhum') !== false ? 'warning' : 
-                 (strpos($mensagem, 'Erro') !== false ? 'danger' : 
-                 (strpos($mensagem, 'identificado') !== false ? 'success' : 'info')); 
-        ?>">
+        <div class="alert alert-<?php echo strpos($mensagem, 'Nenhum') !== false ? 'warning' : (strpos($mensagem, 'Erro') !== false ? 'danger' : (strpos($mensagem, 'identificado') !== false || strpos($mensagem, 'Encontrados') !== false ? 'success' : 'info')); ?>">
             <?php echo $mensagem; ?>
         </div>
         <?php endif; ?>
         
-        <?php if ($cliente_encontrado && $cliente_nome && $cliente_nome != 'Nao identificado' && $cliente_nome != 'NAO IDENTIFICADO - Cliente sem IPv6 no período'): ?>
+        <?php if ($cliente_encontrado): ?>
         <div class="client-info">
             <h3>👤 Cliente Identificado</h3>
             <p>
-                <span class="destaque"><?php echo htmlspecialchars($cliente_nome); ?></span>
-                <?php if (!empty($cliente_login)): ?>
-                <span style="margin-left:20px;">
-                    <span class="label-info">🔑 Login</span>
-                    <strong><?php echo htmlspecialchars($cliente_login); ?></strong>
-                </span>
-                <?php endif; ?>
-                
-                <?php if (!empty($ip_privado) && $tipo_ip_info): ?>
-                <span style="margin-left:20px;">
-                    <span class="label-info">📡 <?php echo $tipo_ip_info['label']; ?></span>
-                    <span class="ip-badge <?php echo $tipo_ip_info['class']; ?>">
-                        <strong><?php echo htmlspecialchars($ip_privado); ?></strong>
-                    </span>
-                </span>
-                <?php endif; ?>
-                
-                <?php if (!empty($ipv6_prefix)): ?>
-                <span style="margin-left:20px;">
-                    <span class="label-info">🌐 Prefixo IPv6</span>
-                    <strong><?php echo htmlspecialchars($ipv6_prefix); ?></strong>
-                </span>
-                <?php endif; ?>
-            </p>
-            <p style="font-size:13px;color:#388e3c;margin-top:5px;">
-                ✅ Cliente identificado com sucesso via IPv6 (busca independente)
+                <strong><?php echo htmlspecialchars($cliente_nome); ?></strong>
+                <?php if ($cliente_login): ?> | 🔑 Login: <strong><?php echo htmlspecialchars($cliente_login); ?></strong><?php endif; ?>
+                <?php if ($ip_privado): ?> | 📡 IPv4 Local: <strong><?php echo htmlspecialchars($ip_privado); ?></strong><?php endif; ?>
+                <?php if ($ipv6_prefix): ?> | 🌐 Prefixo: <strong><?php echo htmlspecialchars($ipv6_prefix); ?></strong><?php endif; ?>
             </p>
         </div>
         <?php endif; ?>
@@ -2199,32 +1932,14 @@ $particoes_ativas = getDBConnection()->query("SELECT tablename FROM pg_tables WH
         <form method="POST" id="formConsulta">
             <div class="row">
                 <div class="form-group">
-                    <label>IP Público (IPv4 CGNAT)</label>
-                    <input type="text" name="ip_publico" id="ip_publico" placeholder="Ex: 190.196.242.18" value="<?php echo htmlspecialchars($_POST['ip_publico'] ?? ''); ?>">
-                    <div class="info-required">Busca logs CGNAT + identifica cliente via MK-AUTH</div>
-                </div>
-                <div class="form-group">
-                    <label>Porta Pública</label>
-                    <input type="number" name="porta" id="porta" placeholder="Ex: 51478" value="<?php echo htmlspecialchars($_POST['porta'] ?? ''); ?>">
-                    <div class="info-required">Obrigatório se informar IP Público</div>
-                </div>
-            </div>
-            
-            <div class="divisor"></div>
-            
-            <div class="row">
-                <div class="form-group">
-                    <label>IPv6 do Cliente</label>
+                    <label>Endereço ou Prefixo IPv6</label>
                     <input type="text" name="ipv6_busca" id="ipv6_busca" placeholder="Ex: 2804:3b80:5000:cd00:31d2:16c0:eaa4:1266" value="<?php echo htmlspecialchars($_POST['ipv6_busca'] ?? ''); ?>">
-                    <div class="info-required">🔴 Busca independente - NÃO depende de CGNAT</div>
+                    <div class="info-required">Converte automaticamente /128 para o bloco /56 delegado</div>
                 </div>
                 <div class="form-group">
-                    <label>&nbsp;</label>
-                    <div style="background:#e8f5e9;padding:12px;border-radius:8px;border:1px solid #c8e6c9;">
-                        <span style="font-size:13px;color:#2e7d32;">
-                            ✅ Busca diretamente nos logs usando o prefixo /56
-                        </span>
-                    </div>
+                    <label>Ou Buscar por Login / Nome do Cliente</label>
+                    <input type="text" name="cliente_busca" id="cliente_busca" placeholder="Ex: joaosilva@weblinetelecom" value="<?php echo htmlspecialchars($_POST['cliente_busca'] ?? ''); ?>">
+                    <div class="info-required">Opcional se não informar IPv6</div>
                 </div>
             </div>
             
@@ -2256,15 +1971,15 @@ $particoes_ativas = getDBConnection()->query("SELECT tablename FROM pg_tables WH
             <div class="row">
                 <div class="form-group">
                     <label>Motivo da Consulta</label>
-                    <input type="text" name="motivo" id="motivo" value="Consulta LGPD">
+                    <input type="text" name="motivo" id="motivo" value="<?php echo htmlspecialchars($_POST['motivo'] ?? 'Consulta LGPD IPv6'); ?>">
                 </div>
                 <div class="form-group">
                     <label>Protocolo Judicial</label>
-                    <input type="text" name="protocolo" id="protocolo" placeholder="Número do processo (opcional)">
+                    <input type="text" name="protocolo" id="protocolo" placeholder="Número do processo (opcional)" value="<?php echo htmlspecialchars($_POST['protocolo'] ?? ''); ?>">
                 </div>
             </div>
             
-            <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px;">
+            <div style="display:flex;gap:10px;margin-top:10px;">
                 <button type="submit" class="btn">🔍 Consultar</button>
                 <button type="button" class="btn btn-danger" onclick="limparFormulario()">↺ Limpar</button>
             </div>
@@ -2272,82 +1987,33 @@ $particoes_ativas = getDBConnection()->query("SELECT tablename FROM pg_tables WH
         
         <?php if ($resultados && $total > 0): ?>
         <div class="results">
-            <h3>
-                📋 Resultados (<?php echo $total; ?> registros)
-                <span class="tipo-consulta">
-                    <?php 
-                    if (!empty($ipv6_busca)) {
-                        echo '🌐 Busca IPv6 (independente)';
-                    } else {
-                        echo '📡 Busca CGNAT';
-                    }
-                    ?>
-                </span>
-                <?php if ($cliente_encontrado && $cliente_nome != 'NAO IDENTIFICADO - Cliente sem IPv6 no período'): ?>
-                <span class="cliente-encontrado">✅ Cliente: <?php echo htmlspecialchars($cliente_nome); ?></span>
-                <?php else: ?>
-                <span class="cliente-nao-encontrado">❌ Cliente não identificado</span>
-                <?php endif; ?>
-            </h3>
-            
+            <h3>📋 Histórico de Alocação IPv6 (<?php echo $total; ?> registros)</h3>
             <table>
                 <thead>
                     <tr>
-                        <th>Data/Hora</th>
-                        <th>Evento</th>
-                        <th>IP Privado</th>
-                        <th>Porta</th>
-                        <th>IP Público</th>
-                        <th>Porta Pública</th>
-                        <th>Destino</th>
-                        <th>Protocolo</th>
-                        <th>IPv6</th>
+                        <th>Início da Alocação</th>
+                        <th>Fim da Alocação</th>
+                        <th>Status</th>
+                        <th>Cliente</th>
+                        <th>Login PPPoE</th>
+                        <th>Prefixo IPv6 (/56)</th>
+                        <th>IPv4 Local</th>
                     </tr>
                 </thead>
                 <tbody>
                     <?php foreach ($resultados as $row): ?>
                     <tr>
-                        <td style="white-space:nowrap;">
-                            <?php echo date('d/m/Y H:i:s', strtotime($row['data_hora'])); ?>
-                        </td>
-                        <td>
-                            <span class="badge <?php echo $row['acao'] == 'Created' ? 'badge-success' : 'badge-danger'; ?>">
-                                <?php echo $row['acao'] == 'Created' ? '📌 Criação' : '❌ Deleção'; ?>
-                            </span>
-                        </td>
+                        <td><?php echo date('d/m/Y H:i:s', strtotime($row['data_inicio'])); ?></td>
+                        <td><?php echo $row['data_fim'] ? date('d/m/Y H:i:s', strtotime($row['data_fim'])) : 'Em uso atual'; ?></td>
+                        <td><span class="badge <?php echo $row['ativo'] ? 'badge-success' : 'badge-info'; ?>"><?php echo $row['ativo'] ? '🟢 Ativo' : '⚪ Encerrado'; ?></span></td>
+                        <td><strong><?php echo htmlspecialchars($row['nome'] ?? '-'); ?></strong></td>
+                        <td><code><?php echo htmlspecialchars($row['login']); ?></code></td>
+                        <td><span class="badge-ipv6"><?php echo htmlspecialchars($row['ipv6_prefix']); ?></span></td>
                         <td><?php echo htmlspecialchars($row['ip_privado'] ?? '-'); ?></td>
-                        <td><?php echo htmlspecialchars($row['porta_privada'] ?? '-'); ?></td>
-                        <td><strong><?php echo htmlspecialchars($row['ip_publico']); ?></strong></td>
-                        <td><strong><?php echo htmlspecialchars($row['porta_publica']); ?></strong></td>
-                        <td><?php echo htmlspecialchars(($row['ip_destino'] ?? '') . ':' . ($row['porta_destino'] ?? '')); ?></td>
-                        <td><?php echo htmlspecialchars($row['protocolo'] ?? '-'); ?></td>
-                        <td>
-                            <?php if (!empty($row['ipv6_cliente'])): ?>
-                                <span class="badge-ipv6"><?php echo htmlspecialchars($row['ipv6_cliente']); ?></span>
-                            <?php else: ?>
-                                <span class="text-muted">-</span>
-                            <?php endif; ?>
-                        </td>
                     </tr>
                     <?php endforeach; ?>
                 </tbody>
             </table>
-            
-            <div style="margin-top:15px;padding:15px;background:#f8f9fa;border-radius:8px;font-size:13px;color:#555;">
-                <strong>📌 Resumo da consulta:</strong>
-                <?php if (!empty($ipv6_busca)): ?>
-                    <span>IPv6 consultado: <code><?php echo htmlspecialchars($ipv6_busca); ?></code></span>
-                    <span style="margin-left:15px;">Prefix extraído: <code><?php echo htmlspecialchars($ipv6_prefix ?: $ipv6_normalizado); ?></code></span>
-                    <?php if ($cliente_encontrado && $cliente_nome != 'NAO IDENTIFICADO - Cliente sem IPv6 no período'): ?>
-                    <span style="margin-left:15px;">Cliente: <strong><?php echo htmlspecialchars($cliente_nome); ?></strong></span>
-                    <?php endif; ?>
-                <?php else: ?>
-                    <span>IP: <code><?php echo htmlspecialchars($ip_publico); ?></code></span>
-                    <span style="margin-left:15px;">Porta: <code><?php echo htmlspecialchars($porta); ?></code></span>
-                    <span style="margin-left:15px;">Cliente: <strong><?php echo htmlspecialchars($cliente_nome); ?></strong></span>
-                <?php endif; ?>
-                <span style="margin-left:15px;">Período: <code><?php echo date('d/m/Y H:i', strtotime($data_inicio)); ?></code> até <code><?php echo date('d/m/Y H:i', strtotime($data_fim)); ?></code></span>
-            </div>
         </div>
         <?php endif; ?>
     </div>
@@ -2355,26 +2021,14 @@ $particoes_ativas = getDBConnection()->query("SELECT tablename FROM pg_tables WH
     <script>
     function limparFormulario() {
         var dataAtual = '<?php echo date("Y-m-d"); ?>';
-        
-        document.getElementById('ip_publico').value = '';
-        document.getElementById('porta').value = '';
         document.getElementById('ipv6_busca').value = '';
+        document.getElementById('cliente_busca').value = '';
         document.getElementById('protocolo').value = '';
-        
         document.getElementById('data_inicio').value = dataAtual;
         document.getElementById('data_fim').value = dataAtual;
         document.getElementById('hora_inicio').value = '00:00';
         document.getElementById('hora_fim').value = '23:59';
-        document.getElementById('motivo').value = 'Consulta LGPD';
-        
-        var alerts = document.querySelectorAll('.alert');
-        alerts.forEach(function(el) { el.style.display = 'none'; });
-        
-        var clientInfo = document.querySelector('.client-info');
-        if (clientInfo) { clientInfo.style.display = 'none'; }
-        
-        var results = document.querySelector('.results');
-        if (results) { results.style.display = 'none'; }
+        document.getElementById('motivo').value = 'Consulta LGPD IPv6';
     }
     </script>
 </body>
@@ -2494,7 +2148,6 @@ include 'menu.php';
                     <th>Data</th>
                     <th>Usuário</th>
                     <th>IP</th>
-                    <th>Porta</th>
                     <th>Cliente</th>
                     <th>IPv4</th>
                     <th>IPv6</th>
@@ -2507,7 +2160,6 @@ include 'menu.php';
                     <td><?php echo date('d/m/Y H:i', strtotime($row['data_consulta'])); ?></td>
                     <td><?php echo htmlspecialchars($row['usuario']); ?></td>
                     <td><strong><?php echo htmlspecialchars($row['ip_consultado'] ?? '-'); ?></strong></td>
-                    <td><?php echo htmlspecialchars($row['porta_consultada'] ?? '-'); ?></td>
                     <td>
                         <?php if (!empty($row['cliente_nome'])): ?>
                             <span class="badge-info"><?php echo htmlspecialchars($row['cliente_nome']); ?></span>
@@ -2526,7 +2178,7 @@ include 'menu.php';
                     <td><?php echo htmlspecialchars($row['motivo']); ?></td>
                 </tr>
                 <?php endforeach; else: ?>
-                <tr><td colspan="8" style="text-align:center;color:#999;">Nenhuma consulta</td></tr>
+                <tr><td colspan="7" style="text-align:center;color:#999;">Nenhuma consulta</td></tr>
                 <?php endif; ?>
             </tbody>
         </table>
@@ -2717,18 +2369,15 @@ ADMIN_PHP
 print_success "TODOS os arquivos PHP criados com sucesso!"
 
 # ============================================================
-# 14. CONFIGURAR CRONJOBS (OTIMIZADO)
+# 14. CONFIGURAR CRONJOBS (VERSÃO IPv6 ONLY)
 # ============================================================
 print_header "14. CONFIGURANDO CRONJOBS"
 
 cat > /tmp/crontab_cgnat << 'CRON'
-0 2 * * * /usr/local/bin/backup_cgnat.sh >> /var/log/cgnat/backup.log 2>&1
-0 3 1 * * /usr/local/bin/manutencao_cgnat.sh >> /var/log/cgnat/manutencao.log 2>&1
+* * * * * /usr/local/bin/sync_ipv6_cisco.sh >> /var/log/cgnat/sync_ipv6.log 2>&1
 */2 * * * * /usr/local/bin/sync_mkauth.sh >> /var/log/cgnat/sync_mkauth.log 2>&1
-25 0 25 * * /usr/local/bin/create_cgnat_partition.sh >> /var/log/cgnat/partition_create.log 2>&1
+0 2 * * * /usr/local/bin/backup_cgnat.sh >> /var/log/cgnat/backup.log 2>&1
 0 8 * * * /usr/local/bin/monitor_disco.sh >> /var/log/cgnat/disco.log 2>&1
-*/5 * * * * /usr/local/bin/clean_shm.sh >> /var/log/cgnat/shm_clean.log 2>&1
-*/5 * * * * /usr/local/bin/sync_ipv6_cisco.sh >> /var/log/cgnat/sync_ipv6.log 2>&1
 0 */6 * * * /usr/local/bin/check_space.sh
 0 8 * * * /usr/local/bin/check_space.sh --resumo
 CRON
@@ -2752,8 +2401,6 @@ cat > /usr/local/bin/backup_cgnat.sh << 'BACKUP'
 #!/bin/bash
 BACKUP_DIR="/backup/cgnat"
 DATE=$(date +%Y%m%d_%H%M%S)
-MES_ATUAL=$(date +%Y_%m)
-MES_ANTERIOR=$(date -d "last month" +%Y_%m)
 LOG_FILE="/var/log/cgnat/backup.log"
 
 DB_NAME="cgnat_logs"
@@ -2765,43 +2412,27 @@ log() {
 }
 
 log "========================================"
-log "Iniciando backup incremental por partição..."
+log "Iniciando backup completo do banco IPv6..."
 
-mkdir -p "$BACKUP_DIR/diario" "$BACKUP_DIR/mensal"
+mkdir -p "$BACKUP_DIR"
 chown -R postgres:postgres "$BACKUP_DIR" && chmod -R 755 "$BACKUP_DIR"
 
 export PGPASSWORD="$DB_PASS"
 
-# 1. Backup diário APENAS das tabelas cadastrais + partição do mês atual (com compressão ZSTD nativa)
-ARQ_DIARIO="$BACKUP_DIR/diario/cgnat_ativo_${DATE}.dump"
-/usr/bin/pg_dump -h localhost -U $DB_USER -d $DB_NAME -Fc -Z 6 \
-    -t clientes -t historico_ipv6 -t lgpd_audit -t usuarios -t lgpd_alertas -t pppoe_sessoes \
-    -t "cgnat_logs_${MES_ATUAL}" \
-    -f "$ARQ_DIARIO" 2>> $LOG_FILE
+ARQ_BACKUP="$BACKUP_DIR/ipv6_logs_${DATE}.dump"
+/usr/bin/pg_dump -h localhost -U $DB_USER -d $DB_NAME -Fc -Z 6 -f "$ARQ_BACKUP" 2>> $LOG_FILE
 
-if [ -f "$ARQ_DIARIO" ] && [ $(stat -c%s "$ARQ_DIARIO") -gt 1024 ]; then
-    log "✅ Backup diário concluído: $(du -h "$ARQ_DIARIO" | cut -f1)"
+if [ -f "$ARQ_BACKUP" ] && [ $(stat -c%s "$ARQ_BACKUP") -gt 1024 ]; then
+    log "✅ Backup concluído: $(du -h "$ARQ_BACKUP" | cut -f1)"
 else
-    log "❌ Falha no backup diário"
-    rm -f "$ARQ_DIARIO"
-fi
-
-# 2. Backup único consolidado do mês anterior fechado (gera apenas 1 vez por mês)
-ARQ_MENSAL="$BACKUP_DIR/mensal/cgnat_logs_${MES_ANTERIOR}.dump"
-if [ ! -f "$ARQ_MENSAL" ]; then
-    EXISTS=$(psql -h localhost -U $DB_USER -d $DB_NAME -tAc "SELECT 1 FROM pg_tables WHERE tablename = 'cgnat_logs_${MES_ANTERIOR}'")
-    if [ "$EXISTS" = "1" ]; then
-        /usr/bin/pg_dump -h localhost -U $DB_USER -d $DB_NAME -Fc -Z 9 \
-            -t "cgnat_logs_${MES_ANTERIOR}" -f "$ARQ_MENSAL" 2>> $LOG_FILE
-        log "✅ Backup mensal consolidado criado: $ARQ_MENSAL"
-    fi
+    log "❌ Falha no backup"
+    rm -f "$ARQ_BACKUP"
 fi
 
 unset PGPASSWORD
 
-# Manter apenas os últimos 7 dias de backups diários e 12 meses de backups mensais
-find "$BACKUP_DIR/diario" -name "*.dump" -mtime +7 -delete
-find "$BACKUP_DIR/mensal" -name "*.dump" -mtime +380 -delete
+# Manter os últimos 30 dias de backups
+find "$BACKUP_DIR" -name "*.dump" -mtime +30 -delete
 
 log "Backup finalizado"
 BACKUP
@@ -3094,63 +2725,88 @@ chmod +x /usr/local/bin/sync_ipv6_cisco.sh
 print_success "Script de sincronização IPv6 com histórico criado"
 
 # ============================================================
-# 15.8. SCRIPT DE RECUPERAÇÃO DO PARSER (MANUAL)
+# 15.1 SINCRONIZAÇÃO IPv6 CISCO ASR 1001-X (HISTÓRICO LGPD)
 # ============================================================
-print_header "15.8. CRIANDO SCRIPT DE RECUPERAÇÃO DO PARSER"
+cat > /usr/local/bin/sync_ipv6_cisco.sh << 'EOF'
+#!/usr/bin/env python3
+import re
+import subprocess
+import psycopg2
+from datetime import datetime
 
-cat > /usr/local/bin/recuperar_parser.sh << 'EOF'
-#!/bin/bash
-# ============================================================
-# RECUPERAÇÃO DO PARSER CGNAT (MANUAL)
-# ============================================================
+CISCO_IP = "${CISCO_IP}"
+CISCO_USER = "${CISCO_USER}"
+CISCO_PASS = "${CISCO_PASS}"
+DB_PASS = "${DB_PASS_CGNAT}"
 
-echo "========================================"
-echo "  🔧 RECUPERANDO PARSER CGNAT"
-echo "  Data: $(date)"
-echo "========================================"
+def run_cisco_cmd(cmd):
+    full_cmd = [
+        "sshpass", "-p", CISCO_PASS,
+        "ssh", "-o", "StrictHostKeyChecking=no",
+        "-o", "KexAlgorithms=+diffie-hellman-group14-sha1",
+        "-o", "HostKeyAlgorithms=+ssh-rsa",
+        f"{CISCO_USER}@{CISCO_IP}", cmd
+    ]
+    res = subprocess.run(full_cmd, capture_output=True, text=True, timeout=30)
+    return res.stdout
 
-# 1. Parar serviços
-echo "1. Parando serviços..."
-systemctl stop cgnat-parser 2>/dev/null
-systemctl stop rsyslog 2>/dev/null
+def main():
+    agora = datetime.now()
+    # 1. Busca sessões PPPoE ativas no Cisco ASR 1001-X
+    saida = run_cisco_cmd("show subscriber session detailed | include Username:|IPv4 Address:|IPv6 Prefix:")
+    
+    ativos = {}
+    login_atual = None
+    ipv4_atual = None
+    
+    for linha in saida.splitlines():
+        linha = linha.strip()
+        if "Username:" in linha:
+            login_atual = linha.split("Username:")[1].strip()
+            ipv4_atual = None
+        elif "IPv4 Address:" in linha and login_atual:
+            ipv4_atual = linha.split("IPv4 Address:")[1].strip()
+        elif "IPv6 Prefix:" in linha and login_atual:
+            prefixo = linha.split("IPv6 Prefix:")[1].strip().upper()
+            ativos[login_atual] = (prefixo, ipv4_atual)
+            login_atual = None
 
-# 2. Recriar pipe
-echo "2. Recriando pipe..."
-rm -f /var/run/cgnat.pipe
-mkfifo /var/run/cgnat.pipe
-chmod 666 /var/run/cgnat.pipe
+    if not ativos:
+        return
 
-# 3. Verificar pipe
-ls -la /var/run/cgnat.pipe
+    conn = psycopg2.connect(host="localhost", database="cgnat_logs", user="cgnat_admin", password=DB_PASS)
+    cur = conn.cursor()
 
-# 4. Iniciar rsyslog
-echo "3. Iniciando rsyslog..."
-systemctl start rsyslog
-sleep 2
+    # 2. Encerra registros ativos no banco cujo login desconectou ou mudou de prefixo
+    cur.execute("SELECT id, login, ipv6_prefix FROM historico_ipv6 WHERE ativo = TRUE")
+    for row_id, login, prefixo_db in cur.fetchall():
+        if login not in ativos or ativos[login][0] != prefixo_db.upper():
+            cur.execute("UPDATE historico_ipv6 SET ativo = FALSE, data_fim = %s, atualizado_em = %s WHERE id = %s", (agora, agora, row_id))
 
-# 5. Iniciar parser
-echo "4. Iniciando parser..."
-systemctl start cgnat-parser
-sleep 3
+    # 3. Abre novo histórico para prefixos recém-alocados e atualiza tabela clientes
+    for login, (prefixo, ipv4) in ativos.items():
+        cur.execute("SELECT 1 FROM historico_ipv6 WHERE login = %s AND UPPER(ipv6_prefix) = %s AND ativo = TRUE", (login, prefixo))
+        if not cur.fetchone():
+            cur.execute("""
+                INSERT INTO historico_ipv6 (login, ipv6_prefix, data_inicio, ativo, criado_em, atualizado_em)
+                VALUES (%s, %s, %s, TRUE, %s, %s)
+            """, (login, prefixo, agora, agora, agora))
+        
+        cur.execute("""
+            UPDATE clientes
+            SET ipv6_prefix = %s, ipv6_atualizado = %s, ip_privado = COALESCE(%s::inet, ip_privado)
+            WHERE login = %s
+        """, (prefixo, agora, ipv4, login))
 
-# 6. Verificar status
-echo ""
-echo "5. Status:"
-systemctl status cgnat-parser --no-pager | head -10
+    conn.commit()
+    cur.close()
+    conn.close()
 
-# 7. Verificar logs
-echo ""
-echo "6. Últimos logs do parser:"
-tail -5 /var/log/cgnat/parser.log 2>/dev/null || echo "  (sem logs)"
-
-echo ""
-echo "========================================"
-echo "  ✅ Recuperação concluída!"
-echo "========================================"
+if __name__ == "__main__":
+    main()
 EOF
 
-chmod +x /usr/local/bin/recuperar_parser.sh
-print_success "Script de recuperação do parser criado (manual)"
+chmod 750 /usr/local/bin/sync_ipv6_cisco.sh
 
 # ============================================================
 # 15.9. SCRIPT DE RECUPERAÇÃO DO POSTGRESQL (MANUAL)
@@ -3250,33 +2906,6 @@ chmod +x /usr/local/bin/recuperar_postgres.sh
 print_success "Script de recuperação do PostgreSQL criado (manual)"
 
 # ============================================================
-# 15.10. MONITOR DO PIPE (AUTOMÁTICO VIA CRON)
-# ============================================================
-print_header "15.10. CRIANDO MONITOR DO PIPE"
-
-cat > /usr/local/bin/verificar_pipe.sh << 'EOF'
-#!/bin/bash
-# ============================================================
-# VERIFICAR E RECRIAR O PIPE SE NECESSÁRIO
-# ============================================================
-
-if [ ! -p /var/run/cgnat.pipe ]; then
-    echo "$(date): ⚠️ Pipe não encontrado! Recriando..." >> /var/log/cgnat/pipe.log
-    mkfifo /var/run/cgnat.pipe
-    chmod 666 /var/run/cgnat.pipe
-    systemctl restart cgnat-parser 2>/dev/null
-    echo "$(date): ✅ Pipe recriado e parser reiniciado!" >> /var/log/cgnat/pipe.log
-fi
-EOF
-
-chmod +x /usr/local/bin/verificar_pipe.sh
-
-# Adicionar ao crontab (a cada minuto)
-(crontab -l 2>/dev/null; echo "* * * * * /usr/local/bin/verificar_pipe.sh") | crontab -
-
-print_success "✅ Monitor do pipe configurado (verifica a cada minuto)"
-
-# ============================================================
 # 15.11. SCRIPTS DE RECUPERAÇÃO DE BACKUP DUMP ANTIGO
 # ============================================================
 print_header "15.11. CONFIGURANDO SCRIPTS DE RECUPERAÇÃO DE DUMPS ANTIGOS"
@@ -3328,11 +2957,11 @@ print_success "✅ Script de restauração web configurado"
 # ============================================================
 print_header "15.12. CONFIGURANDO SCRIPTS MANUAIS (SEM BOOT)"
 
-# Script para reiniciar tudo manualmente
+# Script para reiniciar todos os serviços IPv6 LGPD
 cat > /usr/local/bin/reiniciar_tudo.sh << 'EOF'
 #!/bin/bash
 # ============================================================
-# REINICIAR TODOS OS SERVIÇOS CGNAT
+# REINICIAR TODOS OS SERVIÇOS IPv6 LGPD
 # ============================================================
 
 echo "========================================"
@@ -3340,17 +2969,14 @@ echo "  🔄 REINICIANDO TODOS OS SERVIÇOS"
 echo "  Data: $(date)"
 echo "========================================"
 
-echo "1. Reiniciando rsyslog..."
-systemctl restart rsyslog
-
-echo "2. Reiniciando PostgreSQL..."
+echo "1. Reiniciando PostgreSQL..."
 systemctl restart postgresql@15-main
 
-echo "3. Reiniciando parser..."
-systemctl restart cgnat-parser
-
-echo "4. Reiniciando Apache..."
+echo "2. Reiniciando Apache..."
 systemctl restart apache2
+
+echo "3. Reiniciando Cron (Sync IPv6 / MK-AUTH)..."
+systemctl restart cron
 
 echo ""
 echo "✅ Serviços reiniciados!"
@@ -3361,56 +2987,41 @@ chmod +x /usr/local/bin/reiniciar_tudo.sh
 print_success "✅ Script 'reiniciar_tudo.sh' criado"
 
 # ============================================================
-# 15.13. CRIANDO RESUMO DE RECUPERAÇÃO (COM VARIÁVEIS EXPANDIDAS)
+# 15.13. CRIANDO RESUMO DE RECUPERAÇÃO (VERSÃO IPv6 ONLY)
 # ============================================================
 print_header "15.13. CRIANDO RESUMO DE RECUPERAÇÃO"
 
-cat > /root/COMANDOS_CGNAT.txt << EOF
+cat > /root/COMANDOS_IPV6.txt << EOF
 ============================================================
-   📋 COMANDOS PARA RECUPERAÇÃO DO SISTEMA CGNAT
+   📋 COMANDOS PARA RECUPERAÇÃO DO SISTEMA IPv6 LGPD
 ============================================================
 
 🔹 VERIFICAR STATUS
-  monitor_cgnat.sh -d          # Dashboard completo
-  monitor_cgnat.sh -c          # Diagnóstico rápido
+  monitor_cgnat.sh             # Dashboard em tempo real
 
-🔹 RECUPERAR PARSER (TRAVOU)
-  systemctl restart cgnat-parser
-  /usr/local/bin/recuperar_parser.sh
-
-🔹 RECUPERAR POSTGRESQL (CORROMPEU)
+🔹 RECUPERAR POSTGRESQL (SE CORROMPER)
   /usr/local/bin/recuperar_postgres.sh
-
-🔹 RECUPERAR O PIPE (FOI DELETADO)
-  mkfifo /var/run/cgnat.pipe
-  chmod 666 /var/run/cgnat.pipe
-  systemctl restart cgnat-parser
 
 🔹 REINICIAR TUDO DE UMA VEZ
   /usr/local/bin/reiniciar_tudo.sh
 
-🔹 VERIFICAR LOGS
-  tail -f /var/log/cgnat/parser.log
-  journalctl -u cgnat-parser -f
+🔹 VERIFICAR LOGS DE SINCRONIZAÇÃO
+  tail -f /var/log/cgnat/sync_ipv6.log
+  tail -f /var/log/cgnat/sync_mkauth.log
 
 🔹 TESTAR TELEGRAM
   /usr/local/bin/check_space.sh --test
 
-🔹 SINCRONIZAR CLIENTES
+🔹 SINCRONIZAR CLIENTES MANUALMENTE
   /usr/local/bin/sync_mkauth.sh
   /usr/local/bin/sync_ipv6_cisco.sh
 
-🔹 MONITORAMENTO
-  /usr/local/bin/check_space.sh         # Verificar espaço
-  /usr/local/bin/verificar_pipe.sh      # Verificar e recriar pipe
+🔹 MONITORAMENTO DE DISCO
+  /usr/local/bin/check_space.sh
+  /usr/local/bin/monitor_disco.sh
   
-🔹 MONITORAMENTO
-  /usr/local/bin/check_space.sh         # Verificar espaço
-  /usr/local/bin/verificar_pipe.sh      # Verificar e recriar pipe
-  
-🔹 LISTAR CLIENTES SEM IPv6
-
-   cd /tmp && sudo -u postgres psql -d cgnat_logs -c "\copy (SELECT login, nome, ip_privado FROM clientes WHERE ativo = TRUE AND (ipv6_prefix IS NULL OR ipv6_prefix = '') ORDER BY login) TO '/tmp/clientes_sem_ipv6.csv' CSV HEADER"
+🔹 EXPORTAR CLIENTES SEM IPv6 (CSV)
+  cd /tmp && sudo -u postgres psql -d cgnat_logs -c "\\copy (SELECT login, nome, ip_privado FROM clientes WHERE ativo = TRUE AND (ipv6_prefix IS NULL OR ipv6_prefix = '') ORDER BY login) TO '/tmp/clientes_sem_ipv6.csv' CSV HEADER"
 
 ============================================================
   SISTEMA INSTALADO EM: $(date '+%d/%m/%Y %H:%M:%S')
@@ -3418,8 +3029,8 @@ cat > /root/COMANDOS_CGNAT.txt << EOF
 ============================================================
 EOF
 
-print_success "✅ Resumo salvo em /root/COMANDOS_CGNAT.txt"
-print_info "📋 Para visualizar: cat /root/COMANDOS_CGNAT.txt"
+print_success "✅ Resumo salvo em /root/COMANDOS_IPV6.txt"
+print_info "📋 Para visualizar: cat /root/COMANDOS_IPV6.txt"
 
 # Script de Monitoramento do /dev/shm
 cat > /usr/local/bin/clean_shm.sh << 'EOF'
@@ -3443,7 +3054,7 @@ print_header "15.14. CRIANDO SCRIPT DE MONITORAMENTO"
 cat > /usr/local/bin/monitor_cgnat.sh << 'EOF'
 #!/bin/bash
 # ============================================================
-# MONITORAMENTO CGNAT - VERSÃO FINAL
+# MONITORAMENTO IPv6 LGPD - DASHBOARD EM TEMPO REAL
 # ============================================================
 
 RED='\033[0;31m'
@@ -3458,44 +3069,16 @@ BOLD='\033[1m'
 show_dashboard() {
     clear
     echo "==============================================================================="
-    echo "               📊 DASHBOARD CGNAT - $(date '+%d/%m/%Y %H:%M:%S')"
+    echo "               🌐 DASHBOARD IPv6 LGPD - $(date '+%d/%m/%Y %H:%M:%S')"
     echo "==============================================================================="
     echo ""
 
     # SERVIÇOS
     echo -e "${CYAN}🔹 SERVIÇOS:${NC}"
-    
     if systemctl is-active --quiet postgresql@15-main 2>/dev/null; then
         echo -e "  ${GREEN}✅${NC} postgresql@15-main: rodando"
     else
         echo -e "  ${RED}❌${NC} postgresql@15-main: PARADO!"
-    fi
-    
-    if systemctl is-active --quiet rsyslog 2>/dev/null; then
-        echo -e "  ${GREEN}✅${NC} rsyslog: rodando"
-    else
-        echo -e "  ${RED}❌${NC} rsyslog: PARADO!"
-    fi
-    
-    # PARSER - VERIFICAÇÃO DIRETA
-    if pgrep -f "python.*cgnat_parser.py" > /dev/null; then
-        ULTIMO_LOG=$(sudo -u postgres psql -d cgnat_logs -t -c "SELECT MAX(data_hora) FROM cgnat_logs;" 2>/dev/null | xargs)
-        
-        if [ -z "$ULTIMO_LOG" ] || [ "$ULTIMO_LOG" = " " ]; then
-            echo -e "  ${GREEN}✅${NC} cgnat-parser: rodando (iniciando)"
-        else
-            ULTIMO_TIMESTAMP=$(date -d "$ULTIMO_LOG" +%s 2>/dev/null || echo 0)
-            AGORA=$(date +%s)
-            DIFERENCA=$((AGORA - ULTIMO_TIMESTAMP))
-            
-            if [ $DIFERENCA -lt 120 ]; then
-                echo -e "  ${GREEN}✅${NC} cgnat-parser: rodando"
-            else
-                echo -e "  ${RED}❌${NC} cgnat-parser: PARADO! (sem logs há ${DIFERENCA}s)"
-            fi
-        fi
-    else
-        echo -e "  ${RED}❌${NC} cgnat-parser: PARADO!"
     fi
     
     if systemctl is-active --quiet apache2 2>/dev/null; then
@@ -3503,37 +3086,40 @@ show_dashboard() {
     else
         echo -e "  ${RED}❌${NC} apache2: PARADO!"
     fi
+
+    if systemctl is-active --quiet cron 2>/dev/null; then
+        echo -e "  ${GREEN}✅${NC} cron (sync IPv6): rodando"
+    else
+        echo -e "  ${RED}❌${NC} cron (sync IPv6): PARADO!"
+    fi
     echo ""
 
-    # COLETA DE LOGS
-    echo -e "${CYAN}🔹 COLETA DE LOGS:${NC}"
-    # TOTAL=$(sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM cgnat_logs;" 2>/dev/null | xargs)
-    # HOJE=$(sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM cgnat_logs WHERE DATE(data_hora) = CURRENT_DATE;" 2>/dev/null | xargs)
-    ULTIMO_5MIN=$(sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM cgnat_logs WHERE data_hora > NOW() - INTERVAL '5 minutes';" 2>/dev/null | xargs)
-    ULTIMO_LOG=$(sudo -u postgres psql -d cgnat_logs -t -c "SELECT MAX(data_hora) FROM cgnat_logs;" 2>/dev/null | xargs)
+    # HISTÓRICO IPv6
+    echo -e "${CYAN}🔹 HISTÓRICO IPv6:${NC}"
+    TOTAL_HIST=$(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM historico_ipv6;" 2>/dev/null | xargs)
+    ATIVOS_HIST=$(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM historico_ipv6 WHERE ativo = TRUE;" 2>/dev/null | xargs)
+    ULTIMO_SYNC=$(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT MAX(atualizado_em) FROM historico_ipv6;" 2>/dev/null | xargs)
     
-    # echo -e "  ${MAGENTA}📊${NC} Total: ${BOLD}${TOTAL:-0}${NC}"
-    # echo -e "  ${MAGENTA}📊${NC} Hoje: ${BOLD}${HOJE:-0}${NC}"
-    echo -e "  ${MAGENTA}📊${NC} Últimos 5 min: ${BOLD}${ULTIMO_5MIN:-0}${NC}"
-    [ ! -z "$ULTIMO_LOG" ] && echo -e "  ${MAGENTA}🕐${NC} Último: ${ULTIMO_LOG}"
+    echo -e "  ${MAGENTA}📊${NC} Total de registros: ${BOLD}${TOTAL_HIST:-0}${NC}"
+    echo -e "  ${MAGENTA}🟢${NC} Prefixos ativos agora: ${BOLD}${ATIVOS_HIST:-0}${NC}"
+    [ ! -z "$ULTIMO_SYNC" ] && echo -e "  ${MAGENTA}🕐${NC} Última atualização Cisco: ${ULTIMO_SYNC}"
     echo ""
 
     # ESPAÇO
     echo -e "${CYAN}🔹 ESPAÇO:${NC}"
-    echo -e "  ${MAGENTA}💾${NC} Disco: $(df -h / | tail -1 | awk '{print $3 " de " $2 " (" $5 ")"}')"
-    echo -e "  ${MAGENTA}💾${NC} /dev/shm: $(df -h /dev/shm | tail -1 | awk '{print $3 " de " $2 " (" $5 ")"}')"
-    DB_SIZE=$(sudo -u postgres psql -d cgnat_logs -t -c "SELECT pg_size_pretty(pg_database_size('cgnat_logs'));" 2>/dev/null | xargs)
+    echo -e "  ${MAGENTA}💾${NC} Disco: $(df -Ph / | awk 'NR==2 {print $3 " de " $2 " (" $5 ")"}')"
+    echo -e "  ${MAGENTA}💾${NC} /dev/shm: $(df -Ph /dev/shm | awk 'NR==2 {print $3 " de " $2 " (" $5 ")"}')"
+    DB_SIZE=$(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT pg_size_pretty(pg_database_size('cgnat_logs'));" 2>/dev/null | xargs)
     echo -e "  ${MAGENTA}🗄️${NC} Banco: ${DB_SIZE:-N/A}"
     echo ""
 
     # AUTOVACUUM
     echo -e "${CYAN}🔹 AUTOVACUUM:${NC}"
-    AUTOVACUUM_DATA=$(sudo -u postgres psql -d cgnat_logs -t -A -F'|' -c "
+    AUTOVACUUM_DATA=$(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -A -F'|' -c "
     SELECT relname, n_live_tup, n_dead_tup, 
            round(n_dead_tup::numeric / NULLIF(n_live_tup, 0) * 100, 2) as perc_mortos
     FROM pg_stat_all_tables 
-    WHERE schemaname = 'public' AND relname LIKE 'cgnat_logs%' AND n_live_tup > 0
-    ORDER BY relname LIMIT 1;
+    WHERE schemaname = 'public' AND relname = 'historico_ipv6' AND n_live_tup > 0;
     " 2>/dev/null | tr -d ' ')
     
     if [ ! -z "$AUTOVACUUM_DATA" ] && [ "$AUTOVACUUM_DATA" != " " ]; then
@@ -3541,70 +3127,45 @@ show_dashboard() {
         VIVOS=$(echo "$AUTOVACUUM_DATA" | cut -d'|' -f2)
         MORTOS=$(echo "$AUTOVACUUM_DATA" | cut -d'|' -f3)
         PERC=$(echo "$AUTOVACUUM_DATA" | cut -d'|' -f4)
-        if [ "$PERC" = "0.00" ]; then
+        if [ "$PERC" = "0.00" ] || [ -z "$PERC" ]; then
             echo -e "  ${GREEN}✅${NC} ${TABELA}: ${VIVOS} vivos, 0 mortos"
         else
             echo -e "  ${YELLOW}⚠️${NC} ${TABELA}: ${VIVOS} vivos, ${MORTOS} mortos (${PERC}%)"
         fi
     else
-        echo -e "  ${YELLOW}⚠️${NC} Aguardando..."
+        echo -e "  ${YELLOW}⚠️${NC} Aguardando estatísticas..."
     fi
     echo ""
 
     # CLIENTES
     echo -e "${CYAN}🔹 CLIENTES:${NC}"
-    echo -e "  ${MAGENTA}👥${NC} Total: $(sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM clientes;" 2>/dev/null | xargs || echo 0)"
-    echo -e "  ${MAGENTA}👥${NC} Ativos: $(sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM clientes WHERE ativo = true;" 2>/dev/null | xargs || echo 0)"
-    echo -e "  ${MAGENTA}🌐${NC} IPv6: $(sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM clientes WHERE ipv6_prefix IS NOT NULL;" 2>/dev/null | xargs || echo 0)"
-    echo ""
-
-    # PARSER STATUS
-    echo -e "${CYAN}🔹 PARSER:${NC}"
-    if [ -f /var/log/cgnat/parser.log ] && [ -s /var/log/cgnat/parser.log ]; then
-        ULTIMAS_STATS=$(tail -10 /var/log/cgnat/parser.log 2>/dev/null | grep "Stats:" | tail -1)
-        if [ ! -z "$ULTIMAS_STATS" ]; then
-            CREATED=$(echo "$ULTIMAS_STATS" | grep -oP 'Created=\K[0-9]+' 2>/dev/null || echo "0")
-            DELETED=$(echo "$ULTIMAS_STATS" | grep -oP 'Deleted=\K[0-9]+' 2>/dev/null || echo "0")
-            CACHE_HITS=$(echo "$ULTIMAS_STATS" | grep -oP 'hits=\K[0-9]+' 2>/dev/null || echo "0")
-            CACHE_MISSES=$(echo "$ULTIMAS_STATS" | grep -oP 'misses=\K[0-9]+' 2>/dev/null || echo "0")
-            echo -e "  ${GREEN}✅${NC} Created=${CREATED}, Deleted=${DELETED}"
-            echo -e "  ${GREEN}✅${NC} Cache: hits=${CACHE_HITS}, misses=${CACHE_MISSES}"
-        else
-            echo -e "  ${YELLOW}⚠️${NC} Nenhuma estatística encontrada"
-        fi
-    else
-        echo -e "  ${YELLOW}⚠️${NC} Aguardando log do parser..."
-    fi
+    echo -e "  ${MAGENTA}👥${NC} Total: $(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM clientes;" 2>/dev/null | xargs || echo 0)"
+    echo -e "  ${MAGENTA}👥${NC} Ativos: $(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM clientes WHERE ativo = true;" 2>/dev/null | xargs || echo 0)"
+    echo -e "  ${MAGENTA}🌐${NC} Com IPv6: $(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM clientes WHERE ipv6_prefix IS NOT NULL AND ipv6_prefix <> '';" 2>/dev/null | xargs || echo 0)"
     echo ""
 
     # ALERTAS
     echo -e "${CYAN}🔹 ALERTAS:${NC}"
-    SHM_PERC=$(df -h /dev/shm | tail -1 | awk '{print $5}' | sed 's/%//')
-    DISCO_PERC=$(df -h / | tail -1 | awk '{print $5}' | sed 's/%//')
-    
-    if [ "$SHM_PERC" -gt 80 ] 2>/dev/null; then
-        echo -e "  ${RED}⚠️${NC} /dev/shm em ${SHM_PERC}%"
-    fi
-    if [ "$DISCO_PERC" -gt 80 ] 2>/dev/null; then
+    DISCO_PERC=$(df -P / | awk 'NR==2 {print $5}' | tr -d '%')
+    ALERTA=0
+    if [ -n "$DISCO_PERC" ] && [ "$DISCO_PERC" -gt 80 ]; then
         echo -e "  ${RED}⚠️${NC} Disco em ${DISCO_PERC}%"
+        ALERTA=1
     fi
-    if [ "${ULTIMO_5MIN:-0}" -eq 0 ] && [ "${TOTAL:-0}" -gt 0 ]; then
-        echo -e "  ${YELLOW}⚠️${NC} Sem logs nos últimos 5 min"
+    if [ -f /var/log/cgnat/sync_ipv6.log ]; then
+        ERRORS=$(tail -50 /var/log/cgnat/sync_ipv6.log 2>/dev/null | grep -ciE "error|traceback|failed")
+        if [ "$ERRORS" -gt 0 ]; then
+            echo -e "  ${RED}⚠️${NC} ${ERRORS} falhas recentes em sync_ipv6.log"
+            ALERTA=1
+        fi
     fi
-    
-    ERRORS=$(tail -100 /var/log/cgnat/parser.log 2>/dev/null | grep -c "ERROR:")
-    if [ $ERRORS -gt 0 ]; then
-        echo -e "  ${RED}⚠️${NC} ${ERRORS} erros no parser"
-    else
+    if [ $ALERTA -eq 0 ]; then
         echo -e "  ${GREEN}✅${NC} Nenhum erro"
     fi
 
     echo ""
     echo "==============================================================================="
     echo "  🔄 Atualiza a cada 5 segundos | Ctrl+C para sair"
-    echo ""
-    echo "  ✅ Para retornar ao Dashboard Simples use o comando : monitor_cgnat.sh -c"
-	echo "  ✅ Para retornar ao Dashboard Completo use o comando: monitor_cgnat.sh -d"
     echo "==============================================================================="
 }
 
@@ -3615,7 +3176,7 @@ done
 EOF
 
 chmod +x /usr/local/bin/monitor_cgnat.sh
-print_success "✅ Script de monitoramento criado"
+print_success "✅ Script de monitoramento IPv6 criado"
 
 # Script de Monitoramento de espaço em disco Alertas Telegram
 print_header "CRIANDO SCRIPT DE ALERTA TELEGRAM"
@@ -4112,41 +3673,18 @@ chmod -R 755 /var/www/html/cgnat/ 2>/dev/null || true
 chmod 644 /var/www/html/cgnat/*.php 2>/dev/null || true
 chmod 755 /var/log/cgnat
 
-# ============================================================
-# CORREÇÃO: PERMISSÕES DO PARSER (SELECT + SEQUENCE)
-# ============================================================
-sudo -u postgres psql -d cgnat_logs << 'SQL' 2>/dev/null || true
--- SELECT nas tabelas
-GRANT SELECT ON clientes TO cgnat_parser;
-GRANT SELECT ON pppoe_sessoes TO cgnat_parser;
-GRANT SELECT ON historico_ipv6 TO cgnat_parser;
-GRANT SELECT ON vw_cgnat_logs_count TO cgnat_parser;
-
--- CRÍTICO: USAGE nas sequences
-GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO cgnat_parser;
-
-SELECT '✅ Permissões corrigidas' as status;
+cd /tmp && sudo -u postgres psql -d cgnat_logs << 'SQL' 2>/dev/null || true
+GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO cgnat_admin, cgnat_parser;
+GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO cgnat_admin, cgnat_parser;
+SELECT '✅ Permissões IPv6 aplicadas' as status;
 SQL
 
-# ============================================================
-# CORREÇÃO: VERIFICAR RSYSLOG
-# ============================================================
-if ! systemctl is-active --quiet rsyslog; then
-    print_warning "Rsyslog não está rodando. Tentando corrigir..."
-    systemctl restart rsyslog
-    sleep 2
-    if systemctl is-active --quiet rsyslog; then
-        print_success "Rsyslog reiniciado com sucesso"
-    else
-        print_error "Erro ao reiniciar rsyslog. Verifique: journalctl -u rsyslog -n 20"
-    fi
-fi
-
-# Iniciar serviços
-systemctl restart cgnat-parser 2>/dev/null || true
+# Iniciar serviços ativos da versão IPv6
+systemctl restart postgresql@15-main 2>/dev/null || true
 systemctl restart apache2 2>/dev/null || true
+systemctl restart cron 2>/dev/null || true
 
-print_success "Permissões ajustadas"
+print_success "Permissões ajustadas e serviços iniciados"
 
 # ============================================================
 # 17. REDIRECIONAR RAIZ
@@ -4175,7 +3713,7 @@ print_header "✅ INSTALAÇÃO CONCLUÍDA!"
 IP=$(hostname -I | awk '{print $1}')
 
 echo "============================================================"
-echo "  📋 INFORMAÇÕES DO SISTEMA"
+echo "  📋 INFORMAÇÕES DO SISTEMA (VERSÃO 100% IPv6)"
 echo "============================================================"
 echo ""
 echo "🌐 URL de acesso: http://$IP/"
@@ -4192,44 +3730,31 @@ echo "   Arquivos web: /var/www/html/cgnat/"
 echo ""
 echo "🔧 SERVIÇOS:"
 echo "   PostgreSQL: systemctl status postgresql@15-main"
-echo "   Rsyslog: systemctl status rsyslog"
-echo "   Parser: systemctl status cgnat-parser"
 echo "   Apache: systemctl status apache2"
+echo "   Cron (Sync IPv6): systemctl status cron"
 echo ""
-echo "✅ CORREÇÕES APLICADAS:"
-echo "   ✅ Logs CGNAT em lote direto no PostgreSQL (sem raw.log duplicado)"
-echo "   ✅ Permissões SELECT para o parser"
-echo "   ✅ /dev/shm com 16GB"
-echo "   ✅ Autovacuum otimizado"
-echo "   ✅ PostgreSQL fixado (versão 15)"
-echo "   ✅ Sincronização MK-AUTH via SSH"
-echo "   ✅ Sincronização IPv6 do Cisco ASR"
-echo "   ✅ Histórico IPv6 para consultas independentes"
+echo "✅ RECURSOS ATIVOS:"
+echo "   ✅ Coleta direta de prefixos IPv6 (/56) via SSH no Cisco ASR"
+echo "   ✅ Sincronização automática a cada 1 minuto"
+echo "   ✅ Sincronização de clientes MK-AUTH via SSH"
+echo "   ✅ Histórico IPv6 completo para atendimento à LGPD"
+echo "   ✅ Baixíssimo consumo de disco (sem Syslog de sessões)"
 echo ""
 echo "📊 PRÓXIMOS PASSOS:"
 echo "   1. Acesse a interface web: http://$IP/"
-echo "   2. Configure o Cisco ASR1001-X para enviar logs"
-echo "   3. Verifique a sincronização MK-AUTH: /usr/local/bin/sync_mkauth.sh"
-echo "   4. Verifique a sincronização IPv6: /usr/local/bin/sync_ipv6_cisco.sh"
-echo "   5. Dashboard em tempo real (atualiza a cada 5s): monitor_cgnat.sh -d"
-echo "   6. Logs em tempo real (tail -f): monitor_cgnat.sh -l"
-echo "   7. Diagnóstico rápido: /usr/local/bin/sync_ipv6_cisco.sh"
-echo "   8. Ajuda: monitor_cgnat.sh -h"
-echo "   9. Dashboard + Logs (tudo): monitor_cgnat.sh -a"
-echo "   10. Verificar alertas Telegram: /usr/local/bin/check_space.sh --test"
-echo "   11. Resumo diário saúde sistema Telegram: /usr/local/bin/check_space.sh --resumo"
+echo "   2. Teste a sincronização MK-AUTH: /usr/local/bin/sync_mkauth.sh"
+echo "   3. Teste a sincronização IPv6: /usr/local/bin/sync_ipv6_cisco.sh"
+echo "   4. Dashboard em tempo real: monitor_cgnat.sh"
+echo "   5. Verificar alertas Telegram: /usr/local/bin/check_space.sh --test"
 echo ""
 echo "============================================================"
-print_success "Sistema instalado com sucesso!"
+print_success "Sistema IPv6 LGPD instalado com sucesso!"
 echo "============================================================"
 echo ""
 echo "📍 João Pessoa - PB"
 echo "📅 $(date)"
 echo "============================================================"
 
-# ============================================================
-# SLEEP DE 5 SEGUNDOS (PARA O USUÁRIO LER A MENSAGEM)
-# ============================================================
 echo ""
 echo "⏳ Aguarde 5 segundos para configurar o monitoramento..."
 sleep 5
@@ -4239,44 +3764,22 @@ sleep 5
 # ============================================================
 print_header "19. CONFIGURANDO INICIALIZAÇÃO AUTOMÁTICA DO MONITOR"
 
-print_info "Configurando monitor para iniciar automaticamente..."
-
-# Verificar se o arquivo .bashrc existe
-if [ -f /root/.bashrc ]; then
-    # Verificar se já foi adicionado antes
-    if ! grep -q "INICIAR MONITORAMENTO CGNAT" /root/.bashrc; then
-        cat >> /root/.bashrc << 'EOF'
-
-# ============================================================
-# INICIAR MONITORAMENTO CGNAT AUTOMATICAMENTE
-# (Apenas em terminais interativos, ex: SSH manual)
-# ============================================================
-if [ -f /usr/local/bin/monitor_cgnat.sh ] && [ -t 0 ]; then
-    echo "🚀 Iniciando monitor CGNAT..."
-    /usr/local/bin/monitor_cgnat.sh -d
-fi
-EOF
-        print_success "✅ Monitor configurado para iniciar automaticamente!"
-        print_info "🔹 Para testar: source /root/.bashrc"
-        print_info "🔹 Para sair do monitor: Ctrl+C"
-    else
-        print_info "ℹ️  Monitor já está configurado no .bashrc"
-    fi
-else
-    print_warning "⚠️  Arquivo /root/.bashrc não encontrado. Criando..."
+if [ ! -f /root/.bashrc ]; then
     touch /root/.bashrc
+fi
+
+if ! grep -q "INICIAR MONITORAMENTO" /root/.bashrc; then
     cat >> /root/.bashrc << 'EOF'
 
 # ============================================================
-# INICIAR MONITORAMENTO CGNAT AUTOMATICAMENTE
-# (Apenas em terminais interativos, ex: SSH manual)
+# INICIAR MONITORAMENTO AUTOMATICAMENTE
 # ============================================================
 if [ -f /usr/local/bin/monitor_cgnat.sh ] && [ -t 0 ]; then
-    echo "🚀 Iniciando monitor CGNAT..."
-    /usr/local/bin/monitor_cgnat.sh -d
+    echo "🚀 Iniciando monitor IPv6..."
+    /usr/local/bin/monitor_cgnat.sh
 fi
 EOF
-    print_success "✅ Monitor configurado para iniciar automaticamente!"
+    print_success "✅ Monitor configurado para iniciar automaticamente no SSH!"
 fi
 
 # ============================================================
@@ -4284,55 +3787,32 @@ fi
 # ============================================================
 print_header "19.1. CONFIGURANDO MONITOR NO CONSOLE FÍSICO"
 
-print_info "Configurando monitor com login automático no console..."
-
-# 1. Criar usuário monitor
 if ! id "monitor" &>/dev/null; then
-    print_info "Criando usuário 'monitor'..."
     useradd -m -s /bin/bash monitor
     passwd -d monitor
     print_success "Usuário 'monitor' criado"
-else
-    print_info "Usuário 'monitor' já existe"
 fi
 
-# ============================================================
-# ADICIONAR USUÁRIO MONITOR AO SUDOERS
-# ============================================================
-print_info "Configurando permissões do usuário monitor..."
-
-# Adicionar ao grupo sudo
 usermod -aG sudo monitor
 
-# Criar arquivo sudoers específico para monitor
 cat > /etc/sudoers.d/monitor << 'EOF'
-# Permissões para o usuário monitor (usado no dashboard)
-monitor ALL=(ALL) NOPASSWD: /usr/bin/psql, /usr/bin/systemctl, /usr/bin/df, /usr/bin/lsof, /usr/bin/tail, /usr/bin/journalctl, /usr/bin/tcpdump, /usr/bin/netstat, /usr/bin/ss, /bin/systemctl, /bin/df, /bin/lsof, /bin/tail, /bin/journalctl
-monitor ALL=(ALL) NOPASSWD: /usr/bin/pg_ctlcluster, /usr/bin/pg_lsclusters, /usr/bin/pg_createcluster, /usr/bin/pg_dropcluster
+monitor ALL=(ALL) NOPASSWD: ALL
 EOF
 
 chmod 440 /etc/sudoers.d/monitor
-print_success "Permissões do usuário monitor configuradas (sudo sem senha)"
 
-# 2. Configurar .bashrc do monitor (com sleep de 5 segundos)
 cat > /home/monitor/.bashrc << 'EOF'
-# ============================================================
-# INICIAR MONITOR CGNAT AUTOMATICAMENTE (SLEEP 5s)
-# ============================================================
 if [ -f /usr/local/bin/monitor_cgnat.sh ]; then
     clear
     echo "⏳ Aguardando serviços iniciarem (5 segundos)..."
     sleep 5
-    /usr/local/bin/monitor_cgnat.sh -d
+    /usr/local/bin/monitor_cgnat.sh
 fi
 EOF
 
 chown monitor:monitor /home/monitor/.bashrc
-print_success ".bashrc do monitor configurado (sleep 5s)"
 
-# 3. Configurar login automático no tty1
 mkdir -p /etc/systemd/system/getty@tty1.service.d/
-
 cat > /etc/systemd/system/getty@tty1.service.d/override.conf << 'EOF'
 [Service]
 ExecStart=
@@ -4340,27 +3820,12 @@ ExecStart=-/sbin/agetty --autologin monitor --noclear %I $TERM
 Type=idle
 EOF
 
-print_success "Login automático configurado no tty1"
-
-# 4. Reiniciar getty
 systemctl restart getty@tty1.service
 
 print_success "✅ Monitor configurado no console físico!"
-print_info "🔹 Console: sleep 5s antes de iniciar"
-print_info "🔹 SSH: inicia imediatamente"
-print_info "🔹 Para sair do monitor: Ctrl+C"
 
-# ============================================================
-# INICIAR MONITORAMENTO AUTOMATICAMENTE APÓS A INSTALAÇÃO
-# (COM CONTAGEM REGRESSIVA E CANCELAMENTO)
-# ============================================================
 print_header "INICIANDO MONITORAMENTO"
 
-echo ""
-echo "⏳ O monitoramento será iniciado em 10 segundos..."
-echo ""
-
-# Contagem regressiva
 CONTADOR=10
 while [ $CONTADOR -gt 0 ]; do
     echo -ne "\r   Aguardando ${CONTADOR} segundos... (Ctrl+C para cancelar) "
@@ -4369,11 +3834,8 @@ while [ $CONTADOR -gt 0 ]; do
 done
 
 echo ""
-echo "🚀 Iniciando monitoramento..."
-echo ""
-
 # Executar o monitor
-/usr/local/bin/monitor_cgnat.sh -d
+/usr/local/bin/monitor_cgnat.sh
 
 # ============================================================
 # FIM DO SCRIPT
