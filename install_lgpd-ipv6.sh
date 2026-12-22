@@ -1363,7 +1363,7 @@ include 'menu.php';
                 <span style="color:#aaa;font-size:11px;">(boot: <?php echo $uptime_info['boot']; ?>)</span>
             </div>
             <div class="version">
-                📡 WEBLINE TELECOM - LGPD CGNAT LOGS v1.1
+                📡 WEBLINE TELECOM - LGPD IPv6 v1.0
             </div>
         </div>
     </div>
@@ -1442,7 +1442,7 @@ $semana = $stmt->fetchColumn();
 $stmt = $db->query("SELECT COUNT(*) FROM lgpd_audit WHERE data_consulta > NOW() - INTERVAL '30 days'");
 $mes = $stmt->fetchColumn();
 
-$stmt = $db->query("SELECT COUNT(*) FROM cgnat_logs");
+$stmt = $db->query("SELECT COUNT(*) FROM historico_ipv6");
 $total_logs = $stmt->fetchColumn();
 
 $stmt = $db->query("SELECT COUNT(*) FROM clientes");
@@ -1624,7 +1624,6 @@ include 'menu.php';
                             <th>Data</th>
                             <th>Usuário</th>
                             <th>IP</th>
-                            <th>Porta</th>
                             <th>Cliente</th>
                             <th>IPv4</th>
                             <th>IPv6</th>
@@ -2229,7 +2228,7 @@ try {
     $stmt = $db->query("SELECT id, usuario, nome_completo, perfil, ativo, ultimo_acesso FROM usuarios ORDER BY id");
     $usuarios = $stmt->fetchAll(PDO::FETCH_ASSOC);
     $stmt = $db->query("SELECT COUNT(*) FROM lgpd_audit"); $total_consultas = $stmt->fetchColumn();
-    $stmt = $db->query("SELECT COUNT(*) FROM cgnat_logs"); $total_logs = $stmt->fetchColumn();
+    $stmt = $db->query("SELECT COUNT(*) FROM historico_ipv6"); $total_logs = $stmt->fetchColumn();
     $stmt = $db->query("SELECT COUNT(*) FROM clientes"); $total_clientes = $stmt->fetchColumn();
 } catch (Exception $e) { $mensagem = "❌ Erro: " . $e->getMessage(); $mensagem_tipo = 'danger'; $usuarios = []; $total_consultas = 0; $total_logs = 0; $total_clientes = 0; }
 
