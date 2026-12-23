@@ -208,21 +208,18 @@ fi
 
 print_info "Detectado Debian ${DEBIAN_VERSION} (${DEBIAN_CODENAME})"
 
-# Garantir repositório PGDG antes de instalar o PostgreSQL 15
-mkdir -p /usr/share/keyrings
-if [ ! -f /usr/share/keyrings/pgdg.gpg ]; then
-    curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | gpg --dearmor -o /usr/share/keyrings/pgdg.gpg 2>/dev/null || true
-fi
-echo "deb [signed-by=/usr/share/keyrings/pgdg.gpg] https://apt.postgresql.org/pub/repos/apt ${DEBIAN_CODENAME}-pgdg main" > /etc/apt/sources.list.d/pgdg.list
+# Garantir repositório oficial PGDG usando o utilitário nativo do Debian
+rm -f /etc/apt/sources.list.d/pgdg.list /usr/share/keyrings/pgdg.gpg
+apt update && apt install -y curl gnupg ca-certificates postgresql-common
+/usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
 
 # Instalar pacotes base (sem rsyslog, com postgresql-15 fixo)
 print_info "Instalando pacotes base..."
 apt update
 apt install -y \
     sudo \
-    wget curl vim htop net-tools \
+    wget vim htop net-tools \
     build-essential \
-    gnupg \
     python3 python3-pip python3-venv python3-psycopg2 \
     postgresql-15 postgresql-client-15 \
     logrotate \
