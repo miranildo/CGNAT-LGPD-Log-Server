@@ -3291,6 +3291,9 @@ BEGIN
 END $$;
 VACUUM ANALYZE cgnat_logs;
 EOF
+
+# Sincronizar contador total_logs após manutenção/remoção de partições antigas
+cd /tmp && sudo -u postgres psql -d cgnat_logs -c "UPDATE cgnat_stats SET total_logs = (SELECT COUNT(*) FROM cgnat_logs) WHERE id = 1;" >/dev/null 2>&1 || true
 MANUT
 chmod +x /usr/local/bin/manutencao_cgnat.sh
 
@@ -3775,7 +3778,13 @@ else
     echo "ERRO: Ação inválida."
     exit 1
 fi
+
+# Sincronizar contador total_logs após restaurar ou remover partição pela web
+cd /tmp && sudo -u postgres psql -d cgnat_logs -c "UPDATE cgnat_stats SET total_logs = (SELECT COUNT(*) FROM cgnat_logs) WHERE id = 1;" >/dev/null 2>&1 || true
+
 EOF
+
+
 
 chmod 750 /usr/local/bin/gerenciar_particao_web.sh
 chown root:www-data /usr/local/bin/gerenciar_particao_web.sh
