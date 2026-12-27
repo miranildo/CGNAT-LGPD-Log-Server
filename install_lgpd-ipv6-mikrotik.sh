@@ -1130,7 +1130,7 @@ $perfil = $_SESSION['perfil'] ?? 'operador';
 }
 </style>
 <div class="navbar-cgnat">
-    <a href="index.php" class="logo">📡 WEBLINE TELECOM - LGPD IPv6 SERVER</a>
+    <a href="index.php" class="logo">📡 WEBLINE TELECOM - LGPD IPv6 MIKROTIK SERVER</a>
     <div class="nav-links">
         <span class="user-info">👤 <?php echo htmlspecialchars($usuario_nome); ?></span>
         <a href="index.php" class="<?php echo $current_page == 'index.php' ? 'active' : ''; ?>">🏠 Início</a>
@@ -1476,7 +1476,7 @@ include 'menu.php';
                 <span style="color:#aaa;font-size:11px;">(boot: <?php echo $uptime_info['boot']; ?>)</span>
             </div>
             <div class="version">
-                📡 WEBLINE TELECOM - LGPD IPv6 v1.0
+                📡 WEBLINE TELECOM - LGPD IPv6 MIKROTIK v1.0
             </div>
         </div>
     </div>
@@ -2880,7 +2880,7 @@ echo "     - juridico  (Departamento Jurídico)"
 echo "     - operador  (Operador)"
 echo ""
 echo "  3. Configure o Mikrotik para sincronização IPv6 via SSH:"
-echo "     IP: 10.0.100.5  |  Usuário: lgpd  |  Porta: 56022"
+echo "     IP: 192.168.88.1  |  Usuário: admin  |  Porta: 22"
 echo "     (o script /usr/local/bin/sync_ipv6_mikrotik.sh usa essas credenciais)"
 echo ""
 echo "  4. Scripts úteis instalados em /usr/local/bin/:"
@@ -2898,5 +2898,5 @@ if [ "$SERVICOS_OK" = false ]; then
     print_warning "⚠️ Alguns serviços não estão ativos - verifique manualmente!"
 fi
 echo "============================================================"
-echo "📡 WEBLINE TELECOM - LGPD IPv6 v1.0"
+echo "📡 WEBLINE TELECOM - LGPD IPv6 MIKROTIK v1.0"
 echo "============================================================"
