@@ -46,9 +46,10 @@ MK_AUTH_USER="root"
 MK_AUTH_PASS="000000000@Abcd"
 MK_AUTH_DB_PASS="vertrigo"
 MK_AUTH_DB_TABLE="mkradius"
-CISCO_IP="192.168.100.1"
-CISCO_USER="admin"
-CISCO_PASS="Abc00000"
+MIKROTIK_IP="192.168.100.1"
+MIKROTIK_USER="admin"
+MIKROTIK_PASS="Abc00000"
+MIKROTIK_PORT="22"
 TIMEZONE="America/Recife"
 TEL_TOKEN="SEU_TOKEN_TELEGRAM"
 TEL_CHAT_ID="SEU_ID_TELEGRAM"
@@ -2368,7 +2369,7 @@ print_success "TODOS os arquivos PHP criados com sucesso!"
 print_header "14. CONFIGURANDO CRONJOBS"
 
 cat > /tmp/crontab_cgnat << 'CRON'
-* * * * * /usr/local/bin/sync_ipv6_cisco.sh >> /var/log/cgnat/sync_ipv6.log 2>&1
+* * * * * /usr/local/bin/sync_ipv6_mikrotik.sh >> /var/log/cgnat/sync_ipv6.log 2>&1
 */2 * * * * /usr/local/bin/sync_mkauth.sh >> /var/log/cgnat/sync_mkauth.log 2>&1
 0 2 * * * /usr/local/bin/backup_cgnat.sh >> /var/log/cgnat/backup.log 2>&1
 0 8 * * * /usr/local/bin/monitor_disco.sh >> /var/log/cgnat/disco.log 2>&1
@@ -2620,99 +2621,6 @@ EOF
 chmod +x /usr/local/bin/sync_mkauth.sh
 print_success "Script de sincronização MK-AUTH criado"
 
-# Script de Sincronização IPv6 Cisco
-print_header "CRIANDO SCRIPT DE SINCRONIZAÇÃO IPv6"
-
-# ============================================================
-# 15.6. SINCRONIZAÇÃO IPv6 CISCO ASR (OTIMIZADO EM TRANSAÇÃO ÚNICA)
-# ============================================================
-apt-get update -qq && apt-get install -y sshpass >/dev/null 2>&1
-
-cat > /usr/local/bin/sync_ipv6_cisco.sh << EOF
-#!/bin/bash
-echo "\$(date): Iniciando sincronização IPv6 do Cisco..."
-
-CISCO_IP="${CISCO_IP}"
-CISCO_USER="${CISCO_USER}"
-CISCO_PASS="${CISCO_PASS}"
-TMP_FILE="/tmp/ipv6_binding_\$\$.txt"
-SQL_FILE="/tmp/ipv6_sync_\$\$.sql"
-
-sshpass -p "\$CISCO_PASS" ssh \\
-    -o KexAlgorithms=+diffie-hellman-group14-sha1 \\
-    -o HostKeyAlgorithms=+ssh-rsa \\
-    -o PubkeyAcceptedAlgorithms=+ssh-rsa \\
-    -o StrictHostKeyChecking=no \\
-    -o ConnectTimeout=10 \\
-    "\$CISCO_USER@\$CISCO_IP" "show ipv6 dhcp binding | include Username|Prefix:" > "\$TMP_FILE" 2>/dev/null
-
-if [ ! -s "\$TMP_FILE" ]; then
-    echo "❌ ERRO: Não foi possível coletar dados do Cisco em \$CISCO_IP"
-    rm -f "\$TMP_FILE"
-    exit 1
-fi
-
-echo "BEGIN;" > "\$SQL_FILE"
-echo "CREATE TEMP TABLE tmp_ipv6_ativos (login VARCHAR(100), ipv6_prefix VARCHAR(50));" >> "\$SQL_FILE"
-
-login=""
-UPDATED=0
-
-while IFS= read -r line; do
-    line=\$(echo "\$line" | sed 's/^[[:space:]]*//;s/[[:space:]]*\$//' | tr -d '\r')
-    if echo "\$line" | grep -q "^Username :"; then
-        login=\$(echo "\$line" | sed 's/^Username : //' | tr -d "'\r")
-    elif echo "\$line" | grep -q "^Prefix:" && [ -n "\$login" ]; then
-        prefix=\$(echo "\$line" | sed 's/^Prefix: //' | awk '{print \$1}' | tr -d "'\r")
-        if [ -n "\$prefix" ]; then
-            echo "INSERT INTO tmp_ipv6_ativos VALUES ('\$login', '\$prefix');" >> "\$SQL_FILE"
-            UPDATED=\$((UPDATED + 1))
-            login=""
-        fi
-    fi
-done < "\$TMP_FILE"
-
-cat >> "\$SQL_FILE" << 'SQL_END'
--- 1. Encerrar registros de quem desconectou ou mudou de prefixo
-UPDATE historico_ipv6 h
-SET data_fim = NOW(), ativo = false, atualizado_em = NOW()
-WHERE h.ativo = true
-AND NOT EXISTS (
-    SELECT 1 FROM tmp_ipv6_ativos t
-    WHERE t.login = h.login AND UPPER(t.ipv6_prefix) = UPPER(h.ipv6_prefix)
-);
-
--- 2. Abrir novo registro para prefixos recém-alocados
-INSERT INTO historico_ipv6 (login, ipv6_prefix, data_inicio, ativo, criado_em, atualizado_em)
-SELECT t.login, t.ipv6_prefix, NOW(), true, NOW(), NOW()
-FROM tmp_ipv6_ativos t
-WHERE NOT EXISTS (
-    SELECT 1 FROM historico_ipv6 h
-    WHERE h.login = t.login AND UPPER(h.ipv6_prefix) = UPPER(t.ipv6_prefix) AND h.ativo = true
-);
-
--- 3. Atualizar tabela clientes e timestamp de sincronização
-UPDATE historico_ipv6 SET atualizado_em = NOW() WHERE ativo = true;
-
-UPDATE clientes c
-SET ipv6_prefix = t.ipv6_prefix, ipv6_atualizado = NOW()
-FROM tmp_ipv6_ativos t
-WHERE c.login = t.login;
-
-COMMIT;
-SQL_END
-
-cd /tmp && sudo -u postgres psql -d cgnat_logs -q -f "\$SQL_FILE" >/dev/null 2>&1
-
-echo "✅ Sincronização IPv6 concluída. Bindings processados: \$UPDATED"
-cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(DISTINCT login) FROM historico_ipv6 WHERE ativo = true;" 2>/dev/null | xargs
-
-rm -f "\$TMP_FILE" "\$SQL_FILE"
-EOF
-
-chmod +x /usr/local/bin/sync_ipv6_cisco.sh
-print_success "Script de sincronização IPv6 otimizado criado"
-
 # ============================================================
 # 15.9. SCRIPT DE RECUPERAÇÃO DO POSTGRESQL (MANUAL)
 # ============================================================
@@ -2919,7 +2827,7 @@ cat > /root/COMANDOS_IPV6.txt << EOF
 
 🔹 SINCRONIZAR CLIENTES MANUALMENTE
   /usr/local/bin/sync_mkauth.sh
-  /usr/local/bin/sync_ipv6_cisco.sh
+  /usr/local/bin/sync_ipv6_mikrotik.sh
 
 🔹 MONITORAMENTO DE DISCO
   /usr/local/bin/check_space.sh
@@ -3007,7 +2915,7 @@ show_dashboard() {
     
     echo -e "  ${MAGENTA}📊${NC} Total de registros: ${BOLD}${TOTAL_HIST:-0}${NC}"
     echo -e "  ${MAGENTA}🟢${NC} Prefixos ativos agora: ${BOLD}${ATIVOS_HIST:-0}${NC}"
-    [ ! -z "$ULTIMO_SYNC" ] && echo -e "  ${MAGENTA}🕐${NC} Última atualização Cisco: ${ULTIMO_SYNC}"
+    [ ! -z "$ULTIMO_SYNC" ] && echo -e "  ${MAGENTA}🕐${NC} Última atualização Mikrotik: ${ULTIMO_SYNC}"
     echo ""
 
     # ESPAÇO
@@ -3310,18 +3218,108 @@ fi
 print_success "Sincronização inicial finalizada"
 
 # ============================================================
-# 15.6.1. EXECUTAR SINCRONIZAÇÃO IPv6 INICIAL CISCO (COM BARRA + TIMEOUT)
+# 15.6. SINCRONIZAÇÃO IPv6 MIKROTIK ROUTEROS (TRANSAÇÃO ÚNICA)
+# ============================================================
+apt-get update -qq && apt-get install -y sshpass >/dev/null 2>&1
+
+cat > /usr/local/bin/sync_ipv6_mikrotik.sh << EOF
+#!/bin/bash
+echo "\$(date): Iniciando sincronização IPv6 do MikroTik..."
+
+MIKROTIK_IP="${MIKROTIK_IP}"
+MIKROTIK_USER="${MIKROTIK_USER}"
+MIKROTIK_PASS="${MIKROTIK_PASS}"
+MIKROTIK_PORT="${MIKROTIK_PORT}"
+TMP_FILE="/tmp/mk_ipv6_binding_\$\$.txt"
+SQL_FILE="/tmp/mk_ipv6_sync_\$\$.sql"
+
+# Coletar bindings IPv6 ativos via SSH no MikroTik (RouterOS v6 e v7)
+sshpass -p "\$MIKROTIK_PASS" ssh \
+    -p "\$MIKROTIK_PORT" \
+    -o StrictHostKeyChecking=no \
+    -o ConnectTimeout=10 \
+    "\$MIKROTIK_USER@\$MIKROTIK_IP" "/ipv6 dhcp-server binding print detail terse without-paging where status=bound" > "\$TMP_FILE" 2>/dev/null
+
+if [ ! -s "\$TMP_FILE" ]; then
+    echo "❌ ERRO: Não foi possível coletar dados do MikroTik em \$MIKROTIK_IP (porta \$MIKROTIK_PORT)"
+    rm -f "\$TMP_FILE"
+    exit 1
+fi
+
+echo "BEGIN;" > "\$SQL_FILE"
+echo "CREATE TEMP TABLE tmp_ipv6_ativos (login VARCHAR(100), ipv6_prefix VARCHAR(50));" >> "\$SQL_FILE"
+
+UPDATED=0
+
+while IFS= read -r line; do
+    line=\$(echo "\$line" | tr -d '\r')
+    
+    # Extrair o prefixo IPv6 (address=2804:.../56)
+    prefix=\$(echo "\$line" | grep -oE 'address=[^ ]+' | cut -d'=' -f2 | tr -d "'")
+    
+    # Extrair o login PPPoE de server=<pppoe-usuario>
+    login=\$(echo "\$line" | grep -oE 'server=<pppoe-[^>]+>' | sed 's/^server=<pppoe-//;s/>$//' | tr -d "'")
+    
+    if [ -n "\$login" ] && [ -n "\$prefix" ]; then
+        echo "INSERT INTO tmp_ipv6_ativos VALUES ('\$login', '\$prefix');" >> "\$SQL_FILE"
+        UPDATED=\$((UPDATED + 1))
+    fi
+done < "\$TMP_FILE"
+
+cat >> "\$SQL_FILE" << 'SQL_END'
+-- 1. Encerrar registros de quem desconectou ou mudou de prefixo
+UPDATE historico_ipv6 h
+SET data_fim = NOW(), ativo = false, atualizado_em = NOW()
+WHERE h.ativo = true
+AND NOT EXISTS (
+    SELECT 1 FROM tmp_ipv6_ativos t
+    WHERE t.login = h.login AND UPPER(t.ipv6_prefix) = UPPER(h.ipv6_prefix)
+);
+
+-- 2. Abrir novo registro para prefixos recém-alocados
+INSERT INTO historico_ipv6 (login, ipv6_prefix, data_inicio, ativo, criado_em, atualizado_em)
+SELECT t.login, t.ipv6_prefix, NOW(), true, NOW(), NOW()
+FROM tmp_ipv6_ativos t
+WHERE NOT EXISTS (
+    SELECT 1 FROM historico_ipv6 h
+    WHERE h.login = t.login AND UPPER(h.ipv6_prefix) = UPPER(t.ipv6_prefix) AND h.ativo = true
+);
+
+-- 3. Atualizar timestamp de sincronização e tabela clientes
+UPDATE historico_ipv6 SET atualizado_em = NOW() WHERE ativo = true;
+
+UPDATE clientes c
+SET ipv6_prefix = t.ipv6_prefix, ipv6_atualizado = NOW()
+FROM tmp_ipv6_ativos t
+WHERE c.login = t.login;
+
+COMMIT;
+SQL_END
+
+cd /tmp && sudo -u postgres psql -d cgnat_logs -q -f "\$SQL_FILE" >/dev/null 2>&1
+
+echo "✅ Sincronização IPv6 MikroTik concluída. Bindings processados: \$UPDATED"
+cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(DISTINCT login) FROM historico_ipv6 WHERE ativo = true;" 2>/dev/null | xargs
+
+rm -f "\$TMP_FILE" "\$SQL_FILE"
+EOF
+
+chmod +x /usr/local/bin/sync_ipv6_mikrotik.sh
+print_success "Script de sincronização IPv6 MikroTik criado"
+
+# ============================================================
+# 15.6.1. EXECUTAR SINCRONIZAÇÃO IPv6 INICIAL MIKROTIK (COM BARRA + TIMEOUT)
 # ============================================================
 print_header "15.6.1. EXECUTANDO SINCRONIZAÇÃO IPv6 INICIAL"
 
-print_info "Coletando IPv6 dos clientes no Cisco ASR..."
+print_info "Coletando IPv6 dos clientes no MikroTik RouterOS..."
 
 # Marcar tempo de início
 INICIO=$(date +%s)
 
 echo ""
-echo "⏳ Aguardando sincronização com o Cisco ASR..."
-echo "📡 Conectando ao Cisco ASR em ${CISCO_IP}..."
+echo "⏳ Aguardando sincronização com o MikroTik..."
+echo "📡 Conectando ao MikroTik em ${MIKROTIK_IP} (porta ${MIKROTIK_PORT})..."
 echo ""
 
 # ============================================================
@@ -3354,11 +3352,11 @@ mostrar_progresso() {
 # ============================================================
 # INICIAR SINCRONIZAÇÃO EM BACKGROUND
 # ============================================================
-/usr/local/bin/sync_ipv6_cisco.sh &
+/usr/local/bin/sync_ipv6_mikrotik.sh &
 PID=$!
 
 # Buscar clientes ATIVOS
-TOTAL_CLIENTES=$(sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM clientes WHERE ativo = true;" 2>/dev/null | xargs)
+TOTAL_CLIENTES=$(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM clientes WHERE ativo = true;" 2>/dev/null | xargs)
 
 if [ -z "$TOTAL_CLIENTES" ] || [ "$TOTAL_CLIENTES" -eq 0 ]; then
     TOTAL_CLIENTES=0
@@ -3377,8 +3375,7 @@ echo "📊 Progresso da sincronização:"
 echo ""
 
 while kill -0 $PID 2>/dev/null && [ $CONTADOR -lt $TIMEOUT ]; do
-    # Buscar quantos clientes já foram atualizados
-    ATUAL=$(sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM clientes WHERE ipv6_atualizado IS NOT NULL AND ipv6_atualizado > NOW() - INTERVAL '5 minutes';" 2>/dev/null | xargs)
+    ATUAL=$(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM clientes WHERE ipv6_atualizado IS NOT NULL AND ipv6_atualizado > NOW() - INTERVAL '5 minutes';" 2>/dev/null | xargs)
     ATUAL=${ATUAL:-0}
     
     if [ "$TOTAL_CLIENTES" -eq 0 ]; then
@@ -3398,19 +3395,16 @@ done
 # VERIFICAR RESULTADO
 # ============================================================
 if kill -0 $PID 2>/dev/null; then
-    # Timeout: matar o processo
     echo ""
     echo "   ⚠️ Timeout de ${TIMEOUT} segundos. Finalizando..."
     kill -9 $PID 2>/dev/null
     wait $PID 2>/dev/null
     STATUS=124
 else
-    # Processo terminou normalmente
     wait $PID
     STATUS=$?
 fi
 
-# Finalizar a barra
 echo ""
 if [ "$TOTAL_CLIENTES" -eq 0 ]; then
     echo "   ✅ Processo finalizado! Clientes sincronizados: $ATUAL"
@@ -3435,39 +3429,39 @@ if [ $STATUS -eq 0 ]; then
     echo "✅ Sincronização IPv6 concluída em ${MINUTOS}m${SEGUNDOS}s!"
     print_success "Sincronização IPv6 inicial finalizada"
     
-    TOTAL_IPV6=$(sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM clientes WHERE ipv6_prefix IS NOT NULL;" 2>/dev/null | xargs)
+    TOTAL_IPV6=$(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM clientes WHERE ipv6_prefix IS NOT NULL;" 2>/dev/null | xargs)
     echo "   📊 Total de clientes com IPv6: ${TOTAL_IPV6:-0}"
     
 elif [ $STATUS -eq 124 ]; then
-    echo "⏰ Timeout: Cisco ASR não respondeu em ${TIMEOUT} segundos."
+    echo "⏰ Timeout: MikroTik não respondeu em ${TIMEOUT} segundos."
     print_warning "⚠️ Sincronização IPv6 com timeout - continuando instalação"
-    echo "   🔄 O cron tentará novamente a cada 5 minutos"
-    echo "   💡 Execute manualmente: /usr/local/bin/sync_ipv6_cisco.sh"
+    echo "   🔄 O cron tentará novamente a cada 1 minuto"
+    echo "   💡 Execute manualmente: /usr/local/bin/sync_ipv6_mikrotik.sh"
     
 else
     echo "❌ Sincronização IPv6 falhou em ${MINUTOS}m${SEGUNDOS}s (código: $STATUS)"
     print_warning "⚠️ Sincronização IPv6 falhou - continuando instalação"
-    echo "   🔄 O cron tentará novamente a cada 5 minutos"
-    echo "   💡 Execute manualmente: /usr/local/bin/sync_ipv6_cisco.sh"
+    echo "   🔄 O cron tentará novamente a cada 1 minuto"
+    echo "   💡 Execute manualmente: /usr/local/bin/sync_ipv6_mikrotik.sh"
     echo ""
     echo "   📋 Possíveis causas:"
-    echo "      - Cisco ASR não está acessível (IP: ${CISCO_IP})"
-    echo "      - Credenciais incorretas"
+    echo "      - MikroTik não está acessível (IP: ${MIKROTIK_IP} | Porta: ${MIKROTIK_PORT})"
+    echo "      - Credenciais SSH incorretas ou serviço SSH desabilitado em /ip service"
     echo "      - Firewall bloqueando SSH"
-    echo "      - Comando 'show ipv6 dhcp binding' não disponível"
+    echo "      - Comando '/ipv6 dhcp-server binding print' sem bindings ativos"
 fi
 
 print_info "➡️ Continuando instalação..."
 echo ""
 
 # ============================================================
-# 15.6.1. MIGRAR DADOS EXISTENTES PARA HISTÓRICO
+# 15.6.2. MIGRAR DADOS EXISTENTES PARA HISTÓRICO
 # ============================================================
-print_header "15.6.1. MIGRANDO DADOS IPv6 PARA HISTÓRICO"
+print_header "15.6.2. MIGRANDO DADOS IPv6 PARA HISTÓRICO"
 
 print_info "Migrando dados existentes da tabela clientes para historico_ipv6..."
 
-sudo -u postgres psql -d cgnat_logs << 'SQL'
+cd /tmp && sudo -u postgres psql -d cgnat_logs << 'SQL'
 INSERT INTO historico_ipv6 (login, ipv6_prefix, ipv6_address, data_inicio, ativo)
 SELECT 
     c.login, 
@@ -3484,7 +3478,7 @@ AND NOT EXISTS (
 );
 SQL
 
-TOTAL_HISTORICO=$(sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM historico_ipv6;" 2>/dev/null | xargs)
+TOTAL_HISTORICO=$(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM historico_ipv6;" 2>/dev/null | xargs)
 print_info "Total de registros no histórico IPv6: ${TOTAL_HISTORICO:-0}"
 print_success "Migração de histórico IPv6 concluída"
 
@@ -3559,7 +3553,7 @@ echo "   Apache: systemctl status apache2"
 echo "   Cron (Sync IPv6): systemctl status cron"
 echo ""
 echo "✅ RECURSOS ATIVOS:"
-echo "   ✅ Coleta direta de prefixos IPv6 (/56) via SSH no Cisco ASR"
+echo "   ✅ Coleta direta de prefixos IPv6 (/56) via SSH no Mikrotik v7"
 echo "   ✅ Sincronização automática a cada 1 minuto"
 echo "   ✅ Sincronização de clientes MK-AUTH via SSH"
 echo "   ✅ Histórico IPv6 completo para atendimento à LGPD"
@@ -3568,7 +3562,7 @@ echo ""
 echo "📊 PRÓXIMOS PASSOS:"
 echo "   1. Acesse a interface web: http://$IP/"
 echo "   2. Teste a sincronização MK-AUTH: /usr/local/bin/sync_mkauth.sh"
-echo "   3. Teste a sincronização IPv6: /usr/local/bin/sync_ipv6_cisco.sh"
+echo "   3. Teste a sincronização IPv6: /usr/local/bin/ssync_ipv6_mikrotik.sh"
 echo "   4. Dashboard em tempo real: monitor_cgnat.sh"
 echo "   5. Verificar alertas Telegram: /usr/local/bin/check_space.sh --test"
 echo ""
