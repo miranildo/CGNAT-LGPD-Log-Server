@@ -54,6 +54,7 @@ MIKROTIK_USER="admin"
 MIKROTIK_PASS="Abc00000"
 MIKROTIK_PORT="22"
 TIMEZONE="America/Recife"
+SHM_SIZE="2G"
 TEL_TOKEN="SEU_TOKEN_TELEGRAM"
 TEL_CHAT_ID="SEU_ID_TELEGRAM"
 TEL_ENVIO="SIM"
@@ -140,21 +141,21 @@ fi
 print_success "Timezone e NTP configurados com sucesso!"
 
 # ============================================================
-# BLOCO 3 — CONFIGURANDO /dev/shm (2GB)
+# BLOCO 3 — CONFIGURANDO /dev/shm (${SHM_SIZE})
 # ============================================================
-print_header "3. CONFIGURANDO /dev/shm (2GB)"
+print_header "3. CONFIGURANDO /dev/shm (${SHM_SIZE})"
 
 if mount | grep -q "/dev/shm"; then
     print_info "/dev/shm já está montado"
 else
     print_warning "/dev/shm não montado. Montando..."
-    mount -t tmpfs -o size=2G tmpfs /dev/shm
+    mount -t tmpfs -o size=${SHM_SIZE} tmpfs /dev/shm
 fi
 
-mount -o remount,size=2G /dev/shm 2>/dev/null || true
+mount -o remount,size=${SHM_SIZE} /dev/shm 2>/dev/null || true
 
 if ! grep -q "tmpfs /dev/shm" /etc/fstab; then
-    echo "tmpfs /dev/shm tmpfs defaults,size=2G 0 0" >> /etc/fstab
+    echo "tmpfs /dev/shm tmpfs defaults,size=${SHM_SIZE} 0 0" >> /etc/fstab
     print_info "Entrada adicionada no /etc/fstab"
 fi
 
@@ -163,7 +164,7 @@ rm -rf /dev/shm/sem.* 2>/dev/null
 rm -rf /dev/shm/.s.PGSQL.* 2>/dev/null
 rm -rf /dev/shm/cgnat_logs 2>/dev/null
 
-print_success "/dev/shm configurado com 2GB"
+print_success "/dev/shm configurado com ${SHM_SIZE}"
 df -h /dev/shm
 
 # ============================================================
