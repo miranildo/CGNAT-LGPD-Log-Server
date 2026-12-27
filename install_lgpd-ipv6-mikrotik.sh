@@ -9,13 +9,18 @@
 
 set -e
 
-# Cores
+# ============================================================
+# BLOCO 0 — CABEÇALHO E CONFIGURAÇÕES INICIAIS
+# ============================================================
+
+# 0.3 Cores
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 BLUE='\033[0;34m'
 NC='\033[0m'
 
+# 0.4 Funções auxiliares de saída
 print_header() {
     echo ""
     echo "============================================================"
@@ -36,20 +41,18 @@ check_root() {
     fi
 }
 
-# ============================================================
-# CONFIGURAÇÕES
-# ============================================================
+# 0.5 Configurações
 DB_PASS_CGNAT="Abc@00000000"
-DB_PASS_PARSER="Abc@00000000"
+DB_PASS_SYNC="Abc@00000000"
 MK_AUTH_IP="172.31.254.2"
 MK_AUTH_USER="root"
 MK_AUTH_PASS="000000000@Abcd"
 MK_AUTH_DB_PASS="vertrigo"
 MK_AUTH_DB_TABLE="mkradius"
-MIKROTIK_IP="192.168.100.1"
-MIKROTIK_USER="admin"
-MIKROTIK_PASS="Abc00000"
-MIKROTIK_PORT="22"
+MIKROTIK_IP="10.0.100.5"
+MIKROTIK_USER="lgpd"
+MIKROTIK_PASS="****2027"
+MIKROTIK_PORT="56022"
 TIMEZONE="America/Recife"
 TEL_TOKEN="SEU_TOKEN_TELEGRAM"
 TEL_CHAT_ID="SEU_ID_TELEGRAM"
@@ -61,15 +64,13 @@ MAX_TENTATIVAS="3"
 # ============================================================
 
 clear
-print_header "🚀 INSTALADOR LGPD IPv6 Only RouterOs v7 LOGS"
+print_header "🚀 INSTALADOR LGPD IPv6 Only RouterOs v7"
 echo "📌 Versão 1.0"
 echo ""
 echo "Serão instalados:"
 echo "  ✅ PostgreSQL 15 com banco de dados"
 echo "  ✅ Python 3 com ambiente virtual"
 echo "  ✅ Apache2 + PHP"
-echo "  ✅ Rsyslog para recebimento de logs"
-echo "  ✅ Parser de logs CGNAT (com permissões corrigidas)"
 echo "  ✅ Interface web completa (TODAS AS PÁGINAS)"
 echo "  ✅ Scripts de backup e monitoramento"
 echo "  ✅ Integração com MK-AUTH (usando sis_cliente e sis_adicional)"
@@ -87,44 +88,37 @@ if [[ ! $REPLY =~ ^[Ss]$ ]]; then
 fi
 
 # ============================================================
-# 1. VERIFICAR ROOT
+# BLOCO 1 — VERIFICANDO PERMISSÕES
 # ============================================================
 print_header "1. VERIFICANDO PERMISSÕES"
 check_root
 print_success "Usuário root verificado"
 
 # ============================================================
-# 2. CONFIGURAR TIMEZONE E NTP
+# BLOCO 2 — TIMEZONE E NTP
 # ============================================================
 print_header "2. CONFIGURANDO TIMEZONE E NTP"
 
-# Instalar chrony se não estiver instalado
 if ! command -v chronyc &> /dev/null; then
     print_info "Instalando chrony para sincronização de horário..."
     apt update
     apt install -y chrony
 fi
 
-# Configurar e iniciar chrony
 print_info "Configurando chrony..."
 systemctl enable chrony 2>/dev/null || true
 systemctl start chrony 2>/dev/null || true
-
-# Aguardar chrony iniciar
 sleep 3
 
-# Configurar timezone
 print_info "Configurando timezone para $TIMEZONE..."
 timedatectl set-timezone $TIMEZONE
 timedatectl set-ntp true
 
-# Verificar status
 echo ""
 echo "📊 Status do sistema:"
 timedatectl status
 echo ""
 
-# Verificar se chrony está rodando
 if systemctl is-active --quiet chrony; then
     print_success "✅ Chrony rodando e NTP configurado!"
 else
@@ -137,7 +131,6 @@ else
     fi
 fi
 
-# Mostrar fontes de tempo
 if command -v chronyc &> /dev/null; then
     echo ""
     echo "📡 Fontes de tempo:"
@@ -147,50 +140,45 @@ fi
 print_success "Timezone e NTP configurados com sucesso!"
 
 # ============================================================
-# 2.5. CONFIGURAR /dev/shm (16GB)
+# BLOCO 3 — CONFIGURANDO /dev/shm (2GB)
 # ============================================================
-print_header "2.5. CONFIGURANDO /dev/shm (16GB)"
+print_header "3. CONFIGURANDO /dev/shm (2GB)"
 
-# Verificar se /dev/shm está montado
 if mount | grep -q "/dev/shm"; then
     print_info "/dev/shm já está montado"
 else
     print_warning "/dev/shm não montado. Montando..."
-    mount -t tmpfs -o size=16G tmpfs /dev/shm
+    mount -t tmpfs -o size=2G tmpfs /dev/shm
 fi
 
-# Aumentar para 16GB
-mount -o remount,size=16G /dev/shm 2>/dev/null || true
+mount -o remount,size=2G /dev/shm 2>/dev/null || true
 
-# Tornar permanente no fstab
 if ! grep -q "tmpfs /dev/shm" /etc/fstab; then
-    echo "tmpfs /dev/shm tmpfs defaults,size=16G 0 0" >> /etc/fstab
+    echo "tmpfs /dev/shm tmpfs defaults,size=2G 0 0" >> /etc/fstab
     print_info "Entrada adicionada no /etc/fstab"
 fi
 
-# Limpar arquivos órfãos
 rm -rf /dev/shm/PostgreSQL.* 2>/dev/null
 rm -rf /dev/shm/sem.* 2>/dev/null
 rm -rf /dev/shm/.s.PGSQL.* 2>/dev/null
 rm -rf /dev/shm/cgnat_logs 2>/dev/null
 
-print_success "/dev/shm configurado com 16GB"
+print_success "/dev/shm configurado com 2GB"
 df -h /dev/shm
 
 # ============================================================
-# 3. ATUALIZAR SISTEMA
+# BLOCO 4 — ATUALIZANDO SISTEMA
 # ============================================================
-print_header "3. ATUALIZANDO SISTEMA"
+print_header "4. ATUALIZANDO SISTEMA"
 apt update
 apt upgrade -y
 print_success "Sistema atualizado"
 
 # ============================================================
-# 4. INSTALAR PACOTES
+# BLOCO 5 — INSTALANDO PACOTES
 # ============================================================
-print_header "4. INSTALANDO PACOTES"
+print_header "5. INSTALANDO PACOTES"
 
-# Detectar versão do Debian
 if command -v lsb_release &> /dev/null; then
     DEBIAN_VERSION=$(lsb_release -rs)
     DEBIAN_CODENAME=$(lsb_release -cs)
@@ -209,12 +197,10 @@ fi
 
 print_info "Detectado Debian ${DEBIAN_VERSION} (${DEBIAN_CODENAME})"
 
-# Garantir repositório oficial PGDG usando o utilitário nativo do Debian
 rm -f /etc/apt/sources.list.d/pgdg.list /usr/share/keyrings/pgdg.gpg
 apt update && apt install -y curl gnupg ca-certificates postgresql-common
 /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
 
-# Instalar pacotes base (sem rsyslog, com postgresql-15 fixo)
 print_info "Instalando pacotes base..."
 apt update
 apt install -y \
@@ -240,7 +226,6 @@ apt install -y \
 
 print_success "Pacotes base instalados"
 
-# Instalar mysql_fdw
 print_info "Instalando postgresql-15-mysql-fdw..."
 if ! dpkg -l 2>/dev/null | grep -q "postgresql-15-mysql-fdw"; then
     apt install -y postgresql-15-mysql-fdw
@@ -249,17 +234,15 @@ fi
 print_success "Pacotes instalados"
 
 # ============================================================
-# 4.5. FIXAR VERSÃO DO POSTGRESQL (DEFINITIVO)
+# BLOCO 6 — FIXANDO VERSÃO DO POSTGRESQL (DEFINITIVO)
 # ============================================================
-print_header "4.5. FIXANDO VERSÃO DO POSTGRESQL"
+print_header "6. FIXANDO VERSÃO DO POSTGRESQL"
 
-# REMOVER METAPACOTE
 print_info "Removendo metapacote 'postgresql'..."
 if dpkg -l 2>/dev/null | grep -q "^ii  postgresql "; then
     DEBIAN_FRONTEND=noninteractive dpkg -r --force-depends postgresql 2>/dev/null || true
 fi
 
-# REMOVER 17 E 18
 print_info "Removendo PostgreSQL 17/18..."
 for VER in 17 18; do
     if pg_lsclusters 2>/dev/null | grep -q "${VER}.*online"; then
@@ -277,7 +260,6 @@ for VER in 17 18; do
     fi
 done
 
-# REMOVER RESÍDUOS
 print_info "Removendo resíduos do PostgreSQL 17/18..."
 for VER in 17 18; do
     if dpkg -l 2>/dev/null | grep -q "rc  postgresql-${VER}"; then
@@ -287,19 +269,16 @@ for VER in 17 18; do
     fi
 done
 
-# REMOVER METAPACOTE RESIDUAL
 print_info "Removendo metapacote residual..."
 if dpkg -l 2>/dev/null | grep -q "rc  postgresql "; then
     dpkg --purge postgresql 2>/dev/null || true
 fi
 
-# CORRIGIR PACOTES
 print_info "Corrigindo pacotes quebrados..."
 apt --fix-broken install -y 2>/dev/null || true
 apt autoremove -y 2>/dev/null || true
 apt autoclean -y 2>/dev/null || true
 
-# BLOQUEAR 16/17/18
 print_info "Bloqueando PostgreSQL 16, 17 e 18..."
 cat > /etc/apt/preferences.d/postgresql-hold << 'EOF'
 Package: postgresql-16*
@@ -331,7 +310,6 @@ Pin: version *
 Pin-Priority: -1
 EOF
 
-# FIXAR POSTGRESQL 15
 print_info "Fixando PostgreSQL 15..."
 apt-mark hold postgresql-15 postgresql-client-15 2>/dev/null || true
 
@@ -343,7 +321,6 @@ fi
 
 print_success "Versão do PostgreSQL fixada (15) e PostgreSQL 17/18 removidos/bloqueados"
 
-# VERIFICAR PORTA 5432
 print_info "Verificando porta 5432..."
 if ss -tlnp 2>/dev/null | grep -q ":5432"; then
     print_warning "⚠️ Porta 5432 ocupada! Liberando..."
@@ -358,7 +335,6 @@ else
     print_success "✅ Porta 5432 disponível!"
 fi
 
-# CRIAR CLUSTER 15 SE NÃO EXISTIR (OU INICIAR SE ESTIVER PARADO)
 if pg_lsclusters 2>/dev/null | grep -q "^15[[:space:]]\+main"; then
     print_info "Cluster PostgreSQL 15 já existe, iniciando..."
     systemctl start postgresql@15-main
@@ -369,7 +345,6 @@ else
     systemctl start postgresql@15-main
 fi
 
-# VERIFICAÇÃO FINAL
 print_info "Verificando instalação final..."
 echo ""
 echo "📊 Pacotes PostgreSQL instalados:"
@@ -384,30 +359,31 @@ systemctl status postgresql@15-main --no-pager | head -5
 print_success "✅ PostgreSQL 15 fixado com sucesso!"
 
 # ============================================================
-# 5. CRIAR DIRETÓRIOS
+# BLOCO 7 — CRIANDO DIRETÓRIOS
 # ============================================================
-print_header "5. CRIANDO DIRETÓRIOS"
+print_header "7. CRIANDO DIRETÓRIOS"
 
 mkdir -p /opt/cgnat
 mkdir -p /var/www/html/cgnat
 mkdir -p /var/log/cgnat
 mkdir -p /backup/cgnat
 mkdir -p /var/run/cgnat
+mkdir -p /etc/cgnat
 
 chown -R www-data:www-data /var/www/html/cgnat 2>/dev/null || true
 chown -R root:root /opt/cgnat 2>/dev/null || true
 chown -R root:root /var/log/cgnat 2>/dev/null || true
 chown -R postgres:postgres /backup/cgnat 2>/dev/null || true
 chmod -R 755 /opt/cgnat /var/www/html/cgnat /var/log/cgnat 2>/dev/null || true
+chmod 700 /etc/cgnat
 
 print_success "Diretórios criados"
 
 # ============================================================
-# 5.5. VERIFICAR /dev/shm
+# BLOCO 8 — VERIFICANDO /dev/shm
 # ============================================================
-print_header "5.5. VERIFICANDO /dev/shm"
+print_header "8. VERIFICANDO /dev/shm"
 
-# Limpar arquivos órfãos do PostgreSQL
 print_info "Limpando arquivos temporários do PostgreSQL..."
 rm -rf /dev/shm/PostgreSQL.* 2>/dev/null
 rm -rf /dev/shm/sem.* 2>/dev/null
@@ -417,31 +393,25 @@ df -h /dev/shm
 print_success "/dev/shm verificado e limpo"
 
 # ============================================================
-# 6. CONFIGURAR POSTGRESQL (OTIMIZADO PARA ECONOMIA DE DISCO E SSD)
+# BLOCO 9 — CONFIGURANDO POSTGRESQL (OTIMIZADO)
 # ============================================================
-print_header "6. CONFIGURANDO POSTGRESQL"
+print_header "9. CONFIGURANDO POSTGRESQL"
 
-# Parar qualquer instância existente
 systemctl stop postgresql 2>/dev/null || true
 systemctl stop postgresql@15-main 2>/dev/null || true
 systemctl stop postgresql@17-main 2>/dev/null || true
 
-# Remover clusters existentes
 pg_dropcluster 15 main --stop 2>/dev/null || true
 rm -rf /var/lib/postgresql/15/main 2>/dev/null || true
 rm -f /var/run/postgresql/.s.PGSQL.5432 2>/dev/null || true
 rm -f /var/run/postgresql/.s.PGSQL.5432.lock 2>/dev/null || true
 
-# Criar novo cluster
 pg_createcluster 15 main --start -u postgres -p 5432
 
-# Otimizar configuração do PostgreSQL
 CONF_FILE="/etc/postgresql/15/main/postgresql.conf"
 if [ -f "$CONF_FILE" ]; then
-    # Garantir porta 5432
     sed -i "s/^port =.*/port = 5432/" "$CONF_FILE" 2>/dev/null || echo "port = 5432" >> "$CONF_FILE"
-    
-    # Otimizações de performance e memória
+
     echo "" >> "$CONF_FILE"
     echo "# ============================================================" >> "$CONF_FILE"
     echo "# OTIMIZAÇÕES CGNAT" >> "$CONF_FILE"
@@ -457,10 +427,7 @@ if [ -f "$CONF_FILE" ]; then
     echo "work_mem = 4MB" >> "$CONF_FILE"
     echo "min_wal_size = 128MB" >> "$CONF_FILE"
     echo "max_wal_size = 1GB" >> "$CONF_FILE"
-    
-    # ============================================================
-    # AUTOVACUUM OTIMIZADO (PREVINE BLOAT E CORRUPÇÃO)
-    # ============================================================
+
     echo "" >> "$CONF_FILE"
     echo "# ============================================================" >> "$CONF_FILE"
     echo "# AUTOVACUUM OTIMIZADO PARA CGNAT" >> "$CONF_FILE"
@@ -473,10 +440,7 @@ if [ -f "$CONF_FILE" ]; then
     echo "autovacuum_max_workers = 4" >> "$CONF_FILE"
     echo "autovacuum_freeze_max_age = 500000000" >> "$CONF_FILE"
     echo "autovacuum_multixact_freeze_max_age = 500000000" >> "$CONF_FILE"
-    
-    # ============================================================
-    # PROTEÇÃO CONTRA CORRUPÇÃO + ECONOMIA DE WAL/DISCO
-    # ============================================================
+
     echo "" >> "$CONF_FILE"
     echo "# ============================================================" >> "$CONF_FILE"
     echo "# PROTEÇÃO CONTRA CORRUPÇÃO E COMPRESSÃO LZ4" >> "$CONF_FILE"
@@ -491,12 +455,10 @@ if [ -f "$CONF_FILE" ]; then
     echo "default_toast_compression = lz4" >> "$CONF_FILE"
 fi
 
-# Iniciar PostgreSQL
 systemctl start postgresql@15-main
 systemctl enable postgresql@15-main
 sleep 5
 
-# Verificar
 if ! systemctl is-active --quiet postgresql@15-main; then
     print_error "Não foi possível iniciar o PostgreSQL"
     pg_lsclusters
@@ -506,23 +468,39 @@ fi
 print_success "PostgreSQL 15 rodando na porta 5432"
 
 # ============================================================
-# 7. CRIAR USUÁRIOS E BANCO
+# BLOCO 10 — CRIANDO USUÁRIOS E BANCO
 # ============================================================
-print_header "7. CRIANDO USUÁRIOS E BANCO"
+print_header "10. CRIANDO USUÁRIOS E BANCO"
 
-sudo -u postgres psql -c "CREATE USER cgnat_parser WITH PASSWORD '${DB_PASS_PARSER}';" 2>/dev/null || true
+sudo -u postgres psql -c "CREATE USER cgnat_sync WITH PASSWORD '${DB_PASS_SYNC}';" 2>/dev/null || true
 sudo -u postgres psql -c "CREATE USER cgnat_admin WITH PASSWORD '${DB_PASS_CGNAT}';" 2>/dev/null || true
-sudo -u postgres psql -c "CREATE DATABASE cgnat_logs OWNER cgnat_parser;" 2>/dev/null || true
-sudo -u postgres psql -c "GRANT ALL PRIVILEGES ON DATABASE cgnat_logs TO cgnat_parser;" 2>/dev/null || true
+sudo -u postgres psql -c "CREATE DATABASE cgnat_logs OWNER cgnat_sync;" 2>/dev/null || true
+sudo -u postgres psql -c "GRANT ALL PRIVILEGES ON DATABASE cgnat_logs TO cgnat_sync;" 2>/dev/null || true
 sudo -u postgres psql -c "GRANT ALL PRIVILEGES ON DATABASE cgnat_logs TO cgnat_admin;" 2>/dev/null || true
 sudo -u postgres psql -d cgnat_logs -c "CREATE EXTENSION IF NOT EXISTS dblink;" 2>/dev/null || true
 
-print_success "Usuários e banco criados"
+# 10.6 Criar arquivo de ambiente com credenciais
+cat > /etc/cgnat/db.env << EOF
+# ============================================================
+# CREDENCIAIS DO BANCO CGNAT
+# ============================================================
+DB_HOST=localhost
+DB_NAME=cgnat_logs
+DB_USER=cgnat_sync
+DB_PASS_SYNC='${DB_PASS_SYNC}'
+DB_USER_ADMIN=cgnat_admin
+DB_PASS_CGNAT='${DB_PASS_CGNAT}'
+EOF
+
+chmod 600 /etc/cgnat/db.env
+chown root:root /etc/cgnat/db.env
+
+print_success "Usuários, banco e arquivo de ambiente criados"
 
 # ============================================================
-# 8. CRIAR TABELAS (VERSÃO ENXUTA IPv6 - LGPD)
+# BLOCO 11 — CRIANDO TABELAS (VERSÃO ENXUTA IPv6 - LGPD)
 # ============================================================
-print_header "8. CRIANDO TABELAS"
+print_header "11. CRIANDO TABELAS"
 
 cd /tmp && sudo -u postgres psql -d cgnat_logs << 'EOF'
 CREATE TABLE IF NOT EXISTS clientes (
@@ -581,29 +559,6 @@ CREATE TABLE IF NOT EXISTS usuarios (
     criado_em TIMESTAMP DEFAULT NOW()
 );
 
-CREATE TABLE IF NOT EXISTS lgpd_alertas (
-    id BIGSERIAL PRIMARY KEY,
-    usuario VARCHAR(50),
-    motivo TEXT,
-    detalhes JSONB,
-    data_alerta TIMESTAMP DEFAULT NOW(),
-    resolvido BOOLEAN DEFAULT FALSE,
-    resolvido_em TIMESTAMP
-);
-
-CREATE TABLE IF NOT EXISTS pppoe_sessoes (
-    id BIGSERIAL PRIMARY KEY,
-    login VARCHAR(100) NOT NULL,
-    ip_privado INET NOT NULL,
-    ipv6_cliente INET,
-    inicio TIMESTAMP NOT NULL,
-    fim TIMESTAMP,
-    duracao INTEGER,
-    raw_data JSONB,
-    criado_em TIMESTAMP DEFAULT NOW()
-);
-
--- Índices otimizados para consulta rápida de histórico IPv6
 CREATE INDEX IF NOT EXISTS idx_clientes_ip_privado ON clientes(ip_privado);
 CREATE INDEX IF NOT EXISTS idx_clientes_login ON clientes(login);
 CREATE INDEX IF NOT EXISTS idx_clientes_ipv6 ON clientes(ipv6_prefix);
@@ -616,26 +571,24 @@ CREATE INDEX IF NOT EXISTS idx_lgpd_cliente ON lgpd_audit(cliente_nome);
 CREATE INDEX IF NOT EXISTS idx_lgpd_ipv6 ON lgpd_audit(ipv6_cliente);
 CREATE INDEX IF NOT EXISTS idx_usuarios_usuario ON usuarios(usuario);
 
--- Usuários padrão (senha inicial: 1234)
 INSERT INTO usuarios (usuario, senha_hash, nome_completo, perfil) VALUES
 ('admin', '$2y$12$flF1WGlmAgbIV6ggRGssTu/Ibxgc/UFOV8J8OIpiB8TONZzuykXBO', 'Administrador', 'admin'),
 ('juridico', '$2y$12$flF1WGlmAgbIV6ggRGssTu/Ibxgc/UFOV8J8OIpiB8TONZzuykXBO', 'Departamento Jurídico', 'juridico'),
 ('operador', '$2y$12$flF1WGlmAgbIV6ggRGssTu/Ibxgc/UFOV8J8OIpiB8TONZzuykXBO', 'Operador', 'operador')
 ON CONFLICT (usuario) DO NOTHING;
 
--- Permissões
 GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO cgnat_admin;
 GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO cgnat_admin;
-GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO cgnat_parser;
-GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO cgnat_parser;
+GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO cgnat_sync;
+GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO cgnat_sync;
 EOF
 
 print_success "Tabelas IPv6 criadas com sucesso"
 
 # ============================================================
-# 9. AMBIENTE PYTHON
+# BLOCO 12 — AMBIENTE PYTHON
 # ============================================================
-print_header "9. CONFIGURANDO AMBIENTE PYTHON"
+print_header "12. CONFIGURANDO AMBIENTE PYTHON"
 
 cd /opt/cgnat
 python3 -m venv venv
@@ -647,12 +600,189 @@ deactivate
 print_success "Ambiente Python configurado"
 
 # ============================================================
-# 12. CRIAR ARQUIVOS PHP
+# BLOCO 13 — SINCRONIZAÇÃO IPv6 DO MIKROTIK (RouterOS v7)
 # ============================================================
-print_header "12. CRIANDO ARQUIVOS PHP"
+print_header "13. CONFIGURANDO SINCRONIZAÇÃO IPv6 DO MIKROTIK"
 
-# 12.1 CONFIG.PHP
-cat > /var/www/html/cgnat/config.php << CONFIG_PHP
+cat > /usr/local/bin/sync_ipv6_mikrotik.sh << 'EOF'
+#!/bin/bash
+# ============================================================
+# SINCRONIZAÇÃO IPv6 DO MIKROTIK (RouterOS v7)
+# ============================================================
+# Conecta via SSH ao Mikrotik, lista bindings DHCPv6
+# e atualiza as tabelas historico_ipv6 e clientes.
+#
+# Lógica:
+#   - Para cada binding IPv6 ativo no Mikrotik:
+#       * Se o prefixo já existe em historico_ipv6 (ativo=true) -> atualiza
+#       * Se o prefixo é novo -> INSERT com data_inicio = NOW()
+#       * Se um prefixo estava ativo mas sumiu do Mikrotik -> fecha
+#         (data_fim = NOW(), ativo = false)
+#   - Atualiza clientes.ipv6_prefix / ipv6_atualizado
+# ============================================================
+
+set -e
+
+if [ -f /etc/cgnat/db.env ]; then
+    source /etc/cgnat/db.env
+fi
+
+MIKROTIK_IP="10.0.100.5"
+MIKROTIK_USER="lgpd"
+MIKROTIK_PASS="****2027"
+MIKROTIK_PORT="56022"
+
+DB_HOST="${DB_HOST:-localhost}"
+DB_NAME="${DB_NAME:-cgnat_logs}"
+DB_USER="${DB_USER:-cgnat_sync}"
+DB_PASS="${DB_PASS_SYNC}"
+
+TMP_FILE="/tmp/mikrotik_ipv6_leases_$$.csv"
+LOG_FILE="/var/log/cgnat/sync_ipv6.log"
+
+log() {
+    echo "$(date '+%Y-%m-%d %H:%M:%S') - $1" >> "$LOG_FILE"
+}
+
+log "========================================"
+log "Iniciando sincronização IPv6 do Mikrotik..."
+
+SSH_CMD="sshpass -p '${MIKROTIK_PASS}' ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -p ${MIKROTIK_PORT} ${MIKROTIK_USER}@${MIKROTIK_IP}"
+
+ROUTEROS_CMD='
+ipv6 dhcp-server binding print detail where status=bound
+'
+
+eval "${SSH_CMD}" "\"${ROUTEROS_CMD}\"" > "$TMP_FILE" 2>> "$LOG_FILE" || {
+    log "❌ Falha ao conectar no Mikrotik (${MIKROTIK_IP}:${MIKROTIK_PORT})"
+    rm -f "$TMP_FILE"
+    exit 1
+}
+
+if [ ! -s "$TMP_FILE" ]; then
+    log "⚠️ Nenhum binding IPv6 retornado pelo Mikrotik"
+    rm -f "$TMP_FILE"
+    exit 0
+fi
+
+PARSE_OK=0
+awk '
+/^[[:space:]]*[0-9]+[[:space:]]+D/ { ipv6 = ""; login = "" }
+/address=/ {
+    line = $0
+    sub(/.*address=/, "", line)
+    sub(/[[:space:]].*/, "", line)
+    sub(/\/.*$/, "", line)
+    if (line != "") ipv6 = line
+}
+/server=<([^>]+)>/ {
+    line = $0
+    sub(/.*server=</, "", line)
+    sub(/>.*/, "", line)
+    if (line != "") login = line
+}
+/status=bound/ {
+    if (ipv6 != "" && login != "") {
+        print login "," ipv6 "," ipv6
+        ipv6 = ""
+        login = ""
+    }
+}
+' "$TMP_FILE" > "${TMP_FILE}.parsed" 2>> "$LOG_FILE" || PARSE_OK=1
+
+if [ "$PARSE_OK" -ne 0 ] || [ ! -s "${TMP_FILE}.parsed" ]; then
+    log "⚠️ Parse não retornou registros válidos"
+    rm -f "$TMP_FILE" "${TMP_FILE}.parsed"
+    exit 0
+fi
+
+LEASES=$(wc -l < "${TMP_FILE}.parsed")
+log "Bindings IPv6 extraídos: ${LEASES}"
+
+export PGPASSWORD="$DB_PASS"
+
+sudo -u postgres psql -d "$DB_NAME" << SQL 2>> "$LOG_FILE"
+BEGIN;
+
+CREATE TEMP TABLE temp_leases (
+    login text,
+    ipv6_prefix text,
+    ipv6_address text
+);
+
+COPY temp_leases (login, ipv6_prefix, ipv6_address)
+FROM '${TMP_FILE}.parsed'
+DELIMITER ','
+CSV;
+
+UPDATE historico_ipv6 h
+SET data_fim = NOW(),
+    ativo = false,
+    atualizado_em = NOW()
+WHERE h.ativo = true
+AND h.login IN (SELECT login FROM temp_leases)
+AND NOT EXISTS (
+    SELECT 1 FROM temp_leases t
+    WHERE t.login = h.login AND t.ipv6_prefix = h.ipv6_prefix
+);
+
+INSERT INTO historico_ipv6 (login, ipv6_prefix, ipv6_address, data_inicio, ativo)
+SELECT
+    t.login,
+    t.ipv6_prefix,
+    t.ipv6_address,
+    NOW(),
+    true
+FROM temp_leases t
+WHERE NOT EXISTS (
+    SELECT 1 FROM historico_ipv6 h
+    WHERE h.login = t.login
+    AND h.ipv6_prefix = t.ipv6_prefix
+    AND h.ativo = true
+);
+
+UPDATE clientes c
+SET ipv6_prefix = t.ipv6_prefix,
+    ipv6_address = t.ipv6_address,
+    ipv6_atualizado = NOW()
+FROM temp_leases t
+WHERE c.login = t.login;
+
+INSERT INTO clientes (login, ip_privado, ipv6_prefix, ipv6_address, ipv6_atualizado, ativo)
+SELECT
+    t.login,
+    '0.0.0.0'::inet,
+    t.ipv6_prefix,
+    t.ipv6_address,
+    NOW(),
+    true
+FROM temp_leases t
+WHERE NOT EXISTS (SELECT 1 FROM clientes c WHERE c.login = t.login);
+
+COMMIT;
+
+SELECT 'Leases ativos: ' || COUNT(*) FILTER (WHERE ativo = true) as ativos,
+       'Leases encerrados: ' || COUNT(*) FILTER (WHERE ativo = false) as encerrados
+FROM historico_ipv6;
+SQL
+
+unset PGPASSWORD
+
+rm -f "$TMP_FILE" "${TMP_FILE}.parsed"
+
+log "Sincronização IPv6 concluída."
+EOF
+
+chmod +x /usr/local/bin/sync_ipv6_mikrotik.sh
+print_success "Script de sincronização IPv6 do Mikrotik criado"
+
+# ============================================================
+# BLOCO 14 — CRIANDO ARQUIVOS PHP
+# ============================================================
+print_header "14. CRIANDO ARQUIVOS PHP"
+
+# 14.1 CONFIG.PHP (COM expansão de variáveis do instalador)
+cat > /var/www/html/cgnat/config.php << EOF
 <?php
 define('DB_HOST', 'localhost');
 define('DB_NAME', 'cgnat_logs');
@@ -667,20 +797,20 @@ if (session_status() == PHP_SESSION_NONE) {
     session_start();
 }
 ?>
-CONFIG_PHP
+EOF
 
-# 12.2 HEADERS.PHP
-cat > /var/www/html/cgnat/headers.php << 'HEADERS_PHP'
+# 14.2 HEADERS.PHP
+cat > /var/www/html/cgnat/headers.php << 'EOF'
 <?php
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 header('Cache-Control: post-check=0, pre-check=0', false);
 header('Pragma: no-cache');
 header('Expires: Thu, 01 Jan 1970 00:00:00 GMT');
 ?>
-HEADERS_PHP
+EOF
 
-# 12.3 FUNCTIONS.PHP
-cat > /var/www/html/cgnat/functions.php << 'FUNCTIONS_PHP'
+# 14.3 FUNCTIONS.PHP
+cat > /var/www/html/cgnat/functions.php << 'EOF'
 <?php
 require_once 'config.php';
 
@@ -717,7 +847,7 @@ function registrarAuditoria($usuario, $ip_publico, $porta, $motivo, $protocolo) 
         $db = getDBConnection();
         $stmt = $db->prepare("
             INSERT INTO lgpd_audit (
-                usuario, ip_consultado, porta_consultada, 
+                usuario, ip_consultado, porta_consultada,
                 motivo, protocolo_judicial, data_consulta,
                 ip_origem_consulta, user_agent
             ) VALUES (?, ?, ?, ?, ?, NOW(), ?, ?)
@@ -738,10 +868,10 @@ function registrarAuditoria($usuario, $ip_publico, $porta, $motivo, $protocolo) 
     }
 }
 ?>
-FUNCTIONS_PHP
+EOF
 
-# 12.4 AUTH.PHP
-cat > /var/www/html/cgnat/auth.php << 'AUTH_PHP'
+# 14.4 AUTH.PHP
+cat > /var/www/html/cgnat/auth.php << 'EOF'
 <?php
 require_once 'config.php';
 require_once 'functions.php';
@@ -756,28 +886,28 @@ function verificarLogin($usuario, $senha) {
         ");
         $stmt->execute([$usuario]);
         $user = $stmt->fetch(PDO::FETCH_ASSOC);
-        
+
         if (!$user) {
             return false;
         }
-        
+
         if (password_verify($senha, $user['senha_hash'])) {
             if (session_status() == PHP_SESSION_NONE) {
                 session_start();
             }
-            
+
             $_SESSION['user_id'] = $user['id'];
             $_SESSION['usuario'] = $user['usuario'];
             $_SESSION['nome_completo'] = $user['nome_completo'] ?? $user['usuario'];
             $_SESSION['perfil'] = $user['perfil'];
             $_SESSION['logado'] = true;
-            
+
             $stmt = $db->prepare("UPDATE usuarios SET ultimo_acesso = NOW() WHERE id = ?");
             $stmt->execute([$user['id']]);
-            
+
             return true;
         }
-        
+
         return false;
     } catch (Exception $e) {
         error_log("Erro no login: " . $e->getMessage());
@@ -789,22 +919,22 @@ function verificarPermissao($perfil_necessario = null) {
     if (session_status() == PHP_SESSION_NONE) {
         session_start();
     }
-    
+
     if (!isset($_SESSION['usuario']) || !isset($_SESSION['logado'])) {
         header('Location: login.php');
         exit;
     }
-    
+
     if ($perfil_necessario && $_SESSION['perfil'] != 'admin' && $_SESSION['perfil'] != $perfil_necessario) {
         header('Location: index.php?erro=permissao');
         exit;
     }
 }
 ?>
-AUTH_PHP
+EOF
 
-# 12.5 LOGIN.PHP
-cat > /var/www/html/cgnat/login.php << 'LOGIN_PHP'
+# 14.5 LOGIN.PHP
+cat > /var/www/html/cgnat/login.php << 'EOF'
 <?php
 if (session_status() == PHP_SESSION_NONE) {
     session_start();
@@ -824,7 +954,7 @@ $erro = '';
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $usuario = $_POST['usuario'] ?? '';
     $senha = $_POST['senha'] ?? '';
-    
+
     if (empty($usuario) || empty($senha)) {
         $erro = '❌ Preencha todos os campos.';
     } else {
@@ -909,7 +1039,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             font-size: 12px;
             color: #888;
         }
-        .info span { 
+        .info span {
             display: inline-block;
             background: #f0f0f0;
             padding: 2px 10px;
@@ -941,20 +1071,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     </div>
 </body>
 </html>
-LOGIN_PHP
+EOF
 
-# 12.6 LOGOUT.PHP
-cat > /var/www/html/cgnat/logout.php << 'LOGOUT_PHP'
+# 14.6 LOGOUT.PHP
+cat > /var/www/html/cgnat/logout.php << 'EOF'
 <?php
 session_start();
 session_destroy();
 header('Location: login.php');
 exit;
 ?>
-LOGOUT_PHP
+EOF
 
-# 12.7 MENU.PHP
-cat > /var/www/html/cgnat/menu.php << 'MENU_PHP'
+# 14.7 MENU.PHP
+cat > /var/www/html/cgnat/menu.php << 'EOF'
 <?php
 $current_page = basename($_SERVER['PHP_SELF']);
 $usuario_nome = $_SESSION['nome_completo'] ?? $_SESSION['usuario'] ?? 'Usuário';
@@ -1014,9 +1144,10 @@ $perfil = $_SESSION['perfil'] ?? 'operador';
         <a href="logout.php" class="logout-btn">🚪 Sair</a>
     </div>
 </div>
-MENU_PHP
+EOF
 
-cat > /var/www/html/cgnat/index.php << 'INDEX_PHP'
+# 14.8 INDEX.PHP
+cat > /var/www/html/cgnat/index.php << 'EOF'
 <?php
 require_once 'headers.php';
 require_once 'auth.php';
@@ -1034,7 +1165,6 @@ $total_clientes = $stmt->fetchColumn();
 $stmt = $db->query("SELECT COUNT(*) FROM lgpd_audit WHERE DATE(data_consulta) = CURRENT_DATE");
 $consultas_hoje = $stmt->fetchColumn();
 
-// Buscar espaço em disco
 $disco_info = shell_exec("df -Ph / | awk 'NR==2 {print $2,$3,$4,$5}'");
 $disco_parts = preg_split('/\s+/', trim($disco_info));
 $disco_total = $disco_parts[0] ?? 'N/A';
@@ -1042,7 +1172,6 @@ $disco_usado = $disco_parts[1] ?? 'N/A';
 $disco_livre = $disco_parts[2] ?? 'N/A';
 $disco_uso = $disco_parts[3] ?? 'N/A';
 
-// Buscar tamanho do banco
 try {
     $stmt = $db->query("SELECT pg_size_pretty(pg_database_size('cgnat_logs')) as tamanho");
     $result = $stmt->fetch(PDO::FETCH_ASSOC);
@@ -1051,31 +1180,26 @@ try {
     $tamanho_db = 'N/A';
 }
 
-// ============================================================
-// CALCULAR TEMPO ONLINE DO SISTEMA
-// ============================================================
 function getUptime() {
-    // Pegar uptime do sistema
     $uptime = shell_exec("cat /proc/uptime");
     $uptime = explode(" ", $uptime);
     $seconds = intval($uptime[0]);
-    
+
     $days = floor($seconds / 86400);
     $seconds -= $days * 86400;
     $hours = floor($seconds / 3600);
     $seconds -= $hours * 3600;
     $minutes = floor($seconds / 60);
     $seconds -= $minutes * 60;
-    
+
     $result = '';
     if ($days > 0) {
         $result .= $days . 'd ';
     }
     $result .= sprintf("%02dh %02dm %02ds", $hours, $minutes, $seconds);
-    
-    // Pegar data/hora do boot
+
     $boot_time = shell_exec("date -d @$(($(date +%s) - $(cat /proc/uptime | cut -d' ' -f1 | cut -d'.' -f1))) '+%d/%m/%Y %H:%M:%S'");
-    
+
     return [
         'uptime' => $result,
         'boot' => trim($boot_time)
@@ -1300,16 +1424,6 @@ include 'menu.php';
                 <h1>👋 Bem-vindo, <span class="user"><?php echo htmlspecialchars($_SESSION['nome_completo']); ?></span></h1>
                 <p>Sistema de Consulta de Histórico IPv6 para atendimento à LGPD.</p>
                 <div class="perfil">Perfil: <strong><?php echo htmlspecialchars($_SESSION['perfil']); ?></strong></div>
-                <!-- ============================================================
-                     COMENTAR ESTE BLOCO - HEADER (UPTIME)
-                     ============================================================ -->
-                <!--
-                <div class="uptime">
-                <span class="label">🟢 Online há </span>
-                <span class="time" id="uptime_display"><?php echo $uptime_info['uptime']; ?></span>
-                <span style="color:#aaa;font-size:11px;margin-left:8px;">(desde <?php echo $uptime_info['boot']; ?>)</span>
-                </div>
-                -->
             </div>
 
             <div class="disco-card-header">
@@ -1317,7 +1431,7 @@ include 'menu.php';
                     <?php echo $disco_usado; ?> <span class="total">/ <?php echo $disco_total; ?></span>
                 </div>
                 <div class="barra">
-                    <?php 
+                    <?php
                     $percentual = (int)str_replace('%', '', $disco_uso);
                     $cor = $percentual < 70 ? 'verde' : ($percentual < 85 ? 'amarelo' : 'vermelho');
                     ?>
@@ -1356,7 +1470,7 @@ include 'menu.php';
 
         <div class="footer-info">
             <div class="uptime-footer">
-                🟢 <strong>Online:</strong> 
+                🟢 <strong>Online:</strong>
                 <span id="uptime_footer"><?php echo $uptime_info['uptime']; ?></span>
                 <span style="color:#aaa;font-size:11px;">(boot: <?php echo $uptime_info['boot']; ?>)</span>
             </div>
@@ -1367,14 +1481,10 @@ include 'menu.php';
     </div>
 
     <script>
-    // ============================================================
-    // ATUALIZAR CONTADOR DE TEMPO ONLINE EM TEMPO REAL
-    // ============================================================
     (function() {
-        // Pegar o uptime inicial em segundos
         var initialUptime = <?php echo intval(file_get_contents('/proc/uptime')); ?>;
         var startTime = Date.now() - (initialUptime * 1000);
-        
+
         function formatUptime(seconds) {
             var days = Math.floor(seconds / 86400);
             seconds -= days * 86400;
@@ -1382,7 +1492,7 @@ include 'menu.php';
             seconds -= hours * 3600;
             var minutes = Math.floor(seconds / 60);
             seconds -= minutes * 60;
-            
+
             var result = '';
             if (days > 0) {
                 result += days + 'd ';
@@ -1392,37 +1502,32 @@ include 'menu.php';
             result += String(Math.floor(seconds)).padStart(2, '0') + 's';
             return result;
         }
-        
+
         function updateUptime() {
             var now = Date.now();
             var uptimeSeconds = (now - startTime) / 1000;
             var formatted = formatUptime(uptimeSeconds);
-            
-            // Atualizar todos os elementos
+
             var displays = document.querySelectorAll('#uptime_display, #uptime_footer');
             displays.forEach(function(el) {
                 if (el) el.textContent = formatted;
             });
         }
-        
-        // Atualizar a cada 1 segundo
+
         setInterval(updateUptime, 1000);
-        
-        // Atualizar imediatamente
         updateUptime();
     })();
-    
-    // Auto-refresh a cada 5 segundos (para outros dados)
+
     setTimeout(function() {
         location.reload();
     }, 5000);
     </script>
 </body>
 </html>
-INDEX_PHP
+EOF
 
-# 12.9 DASHBOARD.PHP
-cat > /var/www/html/cgnat/dashboard.php << 'DASHBOARD_PHP'
+# 14.9 DASHBOARD.PHP
+cat > /var/www/html/cgnat/dashboard.php << 'EOF'
 <?php
 require_once 'headers.php';
 require_once 'auth.php';
@@ -1446,7 +1551,6 @@ $total_logs = $stmt->fetchColumn();
 $stmt = $db->query("SELECT COUNT(*) FROM clientes");
 $total_clientes = $stmt->fetchColumn();
 
-// Buscar espaço em disco
 $disco_info = shell_exec("df -h / | grep -v Filesystem | awk '{print $2,$3,$4,$5}'");
 $disco_parts = preg_split('/\s+/', trim($disco_info));
 $disco_total = $disco_parts[0] ?? 'N/A';
@@ -1454,7 +1558,6 @@ $disco_usado = $disco_parts[1] ?? 'N/A';
 $disco_livre = $disco_parts[2] ?? 'N/A';
 $disco_uso = $disco_parts[3] ?? 'N/A';
 
-// Buscar tamanho do banco
 try {
     $stmt = $db->query("SELECT pg_size_pretty(pg_database_size('cgnat_logs')) as tamanho");
     $result = $stmt->fetch(PDO::FETCH_ASSOC);
@@ -1463,9 +1566,8 @@ try {
     $tamanho_db = 'N/A';
 }
 
-// Buscar últimas consultas
 $stmt = $db->query("
-    SELECT 
+    SELECT
         usuario,
         ip_consultado,
         porta_consultada,
@@ -1476,8 +1578,8 @@ $stmt = $db->query("
         log_data_hora,
         log_acao,
         resultado_registros
-    FROM lgpd_audit 
-    ORDER BY data_consulta DESC 
+    FROM lgpd_audit
+    ORDER BY data_consulta DESC
     LIMIT 10
 ");
 $ultimas = $stmt->fetchAll(PDO::FETCH_ASSOC);
@@ -1497,7 +1599,7 @@ include 'menu.php';
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: #f5f5f5; padding: 20px; }
         .container { max-width: 1200px; margin: 0 auto; background: white; border-radius: 10px; padding: 30px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
-        
+
         .header-dashboard {
             display: flex;
             justify-content: space-between;
@@ -1554,17 +1656,17 @@ include 'menu.php';
             margin-top: 15px;
             font-size: 14px;
         }
-        th { 
-            background: #f8f9fa; 
-            padding: 12px; 
-            text-align: left; 
-            border-bottom: 2px solid #dee2e6; 
+        th {
+            background: #f8f9fa;
+            padding: 12px;
+            text-align: left;
+            border-bottom: 2px solid #dee2e6;
             font-size: 14px;
             font-weight: 600;
         }
-        td { 
-            padding: 10px; 
-            border-bottom: 1px solid #eee; 
+        td {
+            padding: 10px;
+            border-bottom: 1px solid #eee;
             font-size: 14px;
             vertical-align: middle;
         }
@@ -1575,7 +1677,7 @@ include 'menu.php';
         .text-muted { color: #999; }
         .log-info { font-size: 14px; color: #888; white-space: nowrap; }
 
-        @media (max-width: 768px) { 
+        @media (max-width: 768px) {
             .row { grid-template-columns: 1fr 1fr; }
             .header-dashboard { flex-direction: column; align-items: flex-start; }
             .disco-indicator { align-self: flex-start; }
@@ -1595,7 +1697,7 @@ include 'menu.php';
                 <span class="uso"><?php echo $disco_usado; ?></span>
                 <span>/ <?php echo $disco_total; ?></span>
                 <div class="barra-mini">
-                    <?php 
+                    <?php
                     $percentual = (int)str_replace('%', '', $disco_uso);
                     $cor = $percentual < 70 ? 'verde' : ($percentual < 85 ? 'amarelo' : 'vermelho');
                     ?>
@@ -1671,7 +1773,7 @@ include 'menu.php';
             </div>
         </div>
     </div>
-    
+
     <script>
     setTimeout(function() {
         location.reload();
@@ -1679,10 +1781,10 @@ include 'menu.php';
     </script>
 </body>
 </html>
-DASHBOARD_PHP
+EOF
 
-# 12.10 CONSULTAR.PHP
-cat > /var/www/html/cgnat/consultar.php << 'CONSULTAR_PHP'
+# 14.10 CONSULTAR.PHP
+cat > /var/www/html/cgnat/consultar.php << 'EOF'
 <?php
 require_once 'headers.php';
 require_once 'auth.php';
@@ -1721,17 +1823,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $data_fim = $_POST['data_fim'] . ' ' . ($_POST['hora_fim'] ?? '23:59:59');
     $motivo = $_POST['motivo'] ?? 'Consulta LGPD IPv6';
     $protocolo = $_POST['protocolo'] ?? '';
-    
+
     if (empty($ipv6_busca) && empty($cliente_busca)) {
         $mensagem = '⚠️ Informe o Endereço/Prefixo IPv6 ou o Login/Nome do cliente.';
     } else {
         try {
             $db = getDBConnection();
             $ip_consultado = null;
-            
+
             if (!empty($ipv6_busca)) {
                 $ipv6_clean = preg_replace('/\/\d+$/', '', $ipv6_busca);
-                
+
                 if (strpos($ipv6_clean, '::') !== false) {
                     $parts = explode(':', $ipv6_clean);
                     $count = count(array_filter($parts, 'strlen'));
@@ -1739,18 +1841,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $ipv6_clean = str_replace('::', ':' . str_repeat('0000:', $missing), $ipv6_clean);
                     $ipv6_clean = rtrim($ipv6_clean, ':');
                 }
-                
+
                 $parts = explode(':', $ipv6_clean);
                 while (count($parts) < 8) {
                     $parts[] = '0000';
                 }
-                
+
                 $prefixo_parts = array_slice($parts, 0, 4);
                 $ipv6_normalizado = implode(':', $prefixo_parts) . '::/56';
                 $ip_consultado = $ipv6_normalizado;
-                
+
                 $sql = "
-                    SELECT 
+                    SELECT
                         h.login,
                         h.ipv6_prefix,
                         h.ipv6_address,
@@ -1766,12 +1868,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     AND (h.data_fim IS NULL OR h.data_fim >= ?)
                     ORDER BY h.data_inicio DESC
                 ";
-                
+
                 $stmt = $db->prepare($sql);
                 $stmt->execute([$ipv6_normalizado, $data_fim, $data_inicio]);
                 $resultados = $stmt->fetchAll(PDO::FETCH_ASSOC);
                 $total = count($resultados);
-                
+
                 if ($total > 0) {
                     $primeiro = $resultados[0];
                     $cliente_encontrado = true;
@@ -1779,7 +1881,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $cliente_nome = $primeiro['nome'] ?? $cliente_login;
                     $ip_privado = $primeiro['ip_privado'] ?? null;
                     $ipv6_prefix = $primeiro['ipv6_prefix'] ?? $ipv6_normalizado;
-                    
+
                     $mensagem = "✅ Cliente identificado por IPv6: <strong>" . htmlspecialchars($cliente_nome) . "</strong>";
                     $mensagem .= " | Login: <code>" . htmlspecialchars($cliente_login) . "</code>";
                     $mensagem .= " | Prefixo: <code>" . htmlspecialchars($ipv6_prefix) . "</code>";
@@ -1791,7 +1893,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             } elseif (!empty($cliente_busca)) {
                 $sql = "
-                    SELECT 
+                    SELECT
                         h.login,
                         h.ipv6_prefix,
                         h.ipv6_address,
@@ -1813,7 +1915,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $stmt->execute([$termo, $termo, $data_fim, $data_inicio]);
                 $resultados = $stmt->fetchAll(PDO::FETCH_ASSOC);
                 $total = count($resultados);
-                
+
                 if ($total > 0) {
                     $primeiro = $resultados[0];
                     $cliente_encontrado = true;
@@ -1828,7 +1930,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $mensagem = "⚠️ Nenhum registro IPv6 encontrado para o cliente informado no período.";
                 }
             }
-            
+
             $ip_origem = !empty($_SERVER['REMOTE_ADDR']) ? $_SERVER['REMOTE_ADDR'] : null;
             $stmt = $db->prepare("
                 INSERT INTO lgpd_audit (
@@ -1849,7 +1951,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $ip_origem,
                 $_SERVER['HTTP_USER_AGENT'] ?? null
             ]);
-            
+
         } catch (Exception $e) {
             $mensagem = "❌ Erro: " . $e->getMessage();
         }
@@ -1905,13 +2007,13 @@ include 'menu.php';
 <body>
     <div class="container">
         <h1>🌐 Consulta Histórico IPv6 - LGPD</h1>
-        
+
         <?php if ($mensagem): ?>
         <div class="alert alert-<?php echo strpos($mensagem, 'Nenhum') !== false ? 'warning' : (strpos($mensagem, 'Erro') !== false ? 'danger' : (strpos($mensagem, 'identificado') !== false || strpos($mensagem, 'Encontrados') !== false ? 'success' : 'info')); ?>">
             <?php echo $mensagem; ?>
         </div>
         <?php endif; ?>
-        
+
         <?php if ($cliente_encontrado): ?>
         <div class="client-info">
             <h3>👤 Cliente Identificado</h3>
@@ -1923,7 +2025,7 @@ include 'menu.php';
             </p>
         </div>
         <?php endif; ?>
-        
+
         <form method="POST" id="formConsulta">
             <div class="row">
                 <div class="form-group">
@@ -1937,9 +2039,9 @@ include 'menu.php';
                     <div class="info-required">Opcional se não informar IPv6</div>
                 </div>
             </div>
-            
+
             <div class="divisor"></div>
-            
+
             <div class="row">
                 <div class="form-group">
                     <label>Data Início</label>
@@ -1960,9 +2062,9 @@ include 'menu.php';
                     <input type="time" name="hora_fim" id="hora_fim" value="<?php echo htmlspecialchars($_POST['hora_fim'] ?? '23:59'); ?>">
                 </div>
             </div>
-            
+
             <div class="divisor"></div>
-            
+
             <div class="row">
                 <div class="form-group">
                     <label>Motivo da Consulta</label>
@@ -1973,13 +2075,13 @@ include 'menu.php';
                     <input type="text" name="protocolo" id="protocolo" placeholder="Número do processo (opcional)" value="<?php echo htmlspecialchars($_POST['protocolo'] ?? ''); ?>">
                 </div>
             </div>
-            
+
             <div style="display:flex;gap:10px;margin-top:10px;">
                 <button type="submit" class="btn">🔍 Consultar</button>
                 <button type="button" class="btn btn-danger" onclick="limparFormulario()">↺ Limpar</button>
             </div>
         </form>
-        
+
         <?php if ($resultados && $total > 0): ?>
         <div class="results">
             <h3>📋 Histórico de Alocação IPv6 (<?php echo $total; ?> registros)</h3>
@@ -2012,7 +2114,7 @@ include 'menu.php';
         </div>
         <?php endif; ?>
     </div>
-    
+
     <script>
     function limparFormulario() {
         var dataAtual = '<?php echo date("Y-m-d"); ?>';
@@ -2028,10 +2130,10 @@ include 'menu.php';
     </script>
 </body>
 </html>
-CONSULTAR_PHP
+EOF
 
-# 12.11 RELATORIOS.PHP
-cat > /var/www/html/cgnat/relatorios.php << 'RELATORIOS_PHP'
+# 14.11 RELATORIOS.PHP
+cat > /var/www/html/cgnat/relatorios.php << 'EOF'
 <?php
 require_once 'auth.php';
 verificarPermissao('juridico');
@@ -2046,26 +2148,26 @@ try {
     $stmt = $db->prepare("SELECT COUNT(*) as total, COUNT(DISTINCT usuario) as usuarios, COUNT(DISTINCT ip_consultado) as ips_consultados, MIN(data_consulta) as primeira, MAX(data_consulta) as ultima FROM lgpd_audit WHERE DATE(data_consulta) BETWEEN ? AND ?");
     $stmt->execute([$data_inicio, $data_fim]);
     $resumo = $stmt->fetch(PDO::FETCH_ASSOC);
-    
+
     $stmt = $db->prepare("SELECT usuario, COUNT(*) as total, COUNT(DISTINCT ip_consultado) as ips FROM lgpd_audit WHERE DATE(data_consulta) BETWEEN ? AND ? GROUP BY usuario ORDER BY total DESC");
     $stmt->execute([$data_inicio, $data_fim]);
     $por_usuario = $stmt->fetchAll(PDO::FETCH_ASSOC);
-    
+
     $stmt = $db->prepare("
-        SELECT 
-            a.id, 
-            a.usuario, 
-            a.ip_consultado, 
-            a.porta_consultada, 
-            a.motivo, 
-            a.protocolo_judicial, 
+        SELECT
+            a.id,
+            a.usuario,
+            a.ip_consultado,
+            a.porta_consultada,
+            a.motivo,
+            a.protocolo_judicial,
             a.data_consulta,
             a.cliente_nome,
             a.ip_privado,
             a.ipv6_cliente
         FROM lgpd_audit a
-        WHERE DATE(a.data_consulta) BETWEEN ? AND ? 
-        ORDER BY a.data_consulta DESC 
+        WHERE DATE(a.data_consulta) BETWEEN ? AND ?
+        ORDER BY a.data_consulta DESC
         LIMIT 50
     ");
     $stmt->execute([$data_inicio, $data_fim]);
@@ -2110,20 +2212,20 @@ include 'menu.php';
     <div class="container">
         <h1>📊 Relatórios LGPD</h1>
         <?php if (isset($mensagem_erro)): ?><div class="alert">❌ <?php echo $mensagem_erro; ?></div><?php endif; ?>
-        
+
         <form class="filtros" method="GET">
             <div><label>Data Início</label><input type="date" name="data_inicio" value="<?php echo $data_inicio; ?>"></div>
             <div><label>Data Fim</label><input type="date" name="data_fim" value="<?php echo $data_fim; ?>"></div>
             <div><button type="submit" class="btn">Filtrar</button></div>
         </form>
-        
+
         <div class="row">
             <div class="card"><div class="numero"><?php echo $resumo['total'] ?? 0; ?></div><div class="label">Total Consultas</div></div>
             <div class="card"><div class="numero"><?php echo $resumo['usuarios'] ?? 0; ?></div><div class="label">Usuários</div></div>
             <div class="card"><div class="numero"><?php echo $resumo['ips_consultados'] ?? 0; ?></div><div class="label">IPs Consultados</div></div>
             <div class="card"><div class="numero"><?php echo $resumo['primeira'] ? date('d/m/Y', strtotime($resumo['primeira'])) : '-'; ?></div><div class="label">Primeira</div></div>
         </div>
-        
+
         <h3>👤 Consultas por Usuário</h3>
         <table>
             <thead><tr><th>Usuário</th><th>Total</th><th>IPs</th></tr></thead>
@@ -2135,7 +2237,7 @@ include 'menu.php';
                 <?php endif; ?>
             </tbody>
         </table>
-        
+
         <h3 style="margin-top:30px;">📋 Últimas Consultas</h3>
         <table>
             <thead>
@@ -2180,10 +2282,10 @@ include 'menu.php';
     </div>
 </body>
 </html>
-RELATORIOS_PHP
+EOF
 
-# 12.12 ADMIN.PHP
-cat > /var/www/html/cgnat/admin.php << 'ADMIN_PHP'
+# 14.12 ADMIN.PHP
+cat > /var/www/html/cgnat/admin.php << 'EOF'
 <?php
 require_once 'auth.php';
 verificarPermissao('admin');
@@ -2359,23 +2461,65 @@ include 'menu.php';
     </script>
 </body>
 </html>
-ADMIN_PHP
+EOF
 
 print_success "TODOS os arquivos PHP criados com sucesso!"
 
 # ============================================================
-# 14. CONFIGURAR CRONJOBS (VERSÃO IPv6 ONLY)
+# BLOCO 15 — CONFIGURANDO APACHE (VHOST)
 # ============================================================
-print_header "14. CONFIGURANDO CRONJOBS"
+print_header "15. CONFIGURANDO APACHE"
 
-cat > /tmp/crontab_cgnat << 'CRON'
+a2enmod rewrite headers 2>/dev/null || true
+
+cat > /etc/apache2/sites-available/cgnat.conf << 'EOF'
+<VirtualHost *:80>
+    ServerName cgnat.local
+    DocumentRoot /var/www/html/cgnat
+
+    <Directory /var/www/html/cgnat>
+        Options -Indexes +FollowSymLinks
+        AllowOverride All
+        Require all granted
+    </Directory>
+
+    <Files "config.php">
+        Require all denied
+    </Files>
+
+    ErrorLog ${APACHE_LOG_DIR}/cgnat_error.log
+    CustomLog ${APACHE_LOG_DIR}/cgnat_access.log combined
+</VirtualHost>
+EOF
+
+a2dissite 000-default.conf 2>/dev/null || true
+a2ensite cgnat.conf 2>/dev/null || true
+
+PHP_INI=$(php -i 2>/dev/null | grep "Loaded Configuration File" | awk '{print $5}')
+if [ -n "$PHP_INI" ] && [ -f "$PHP_INI" ]; then
+    sed -i "s|^;date.timezone =.*|date.timezone = ${TIMEZONE}|" "$PHP_INI" 2>/dev/null || true
+    sed -i "s|^date.timezone =.*|date.timezone = ${TIMEZONE}|" "$PHP_INI" 2>/dev/null || true
+fi
+
+if apache2ctl configtest 2>/dev/null; then
+    systemctl restart apache2
+    systemctl enable apache2
+    print_success "Apache configurado e reiniciado"
+else
+    print_warning "⚠️ Configuração do Apache com problemas - verifique: apache2ctl configtest"
+fi
+
+# ============================================================
+# BLOCO 16 — CONFIGURANDO CRONJOBS
+# ============================================================
+print_header "16. CONFIGURANDO CRONJOBS"
+
+cat > /tmp/crontab_cgnat << 'EOF'
 * * * * * /usr/local/bin/sync_ipv6_mikrotik.sh >> /var/log/cgnat/sync_ipv6.log 2>&1
 */2 * * * * /usr/local/bin/sync_mkauth.sh >> /var/log/cgnat/sync_mkauth.log 2>&1
 0 2 * * * /usr/local/bin/backup_cgnat.sh >> /var/log/cgnat/backup.log 2>&1
 0 8 * * * /usr/local/bin/monitor_disco.sh >> /var/log/cgnat/disco.log 2>&1
-0 */6 * * * /usr/local/bin/check_space.sh
-0 8 * * * /usr/local/bin/check_space.sh --resumo
-CRON
+EOF
 
 crontab /tmp/crontab_cgnat 2>/dev/null || true
 rm /tmp/crontab_cgnat
@@ -2383,16 +2527,17 @@ rm /tmp/crontab_cgnat
 print_success "Cronjobs configurados"
 
 # ============================================================
-# 15. CRIAR SCRIPTS ÚTEIS (BACKUP INTELIGENTE + MANUTENÇÃO)
+# BLOCO 17 — CRIANDO SCRIPTS ÚTEIS
 # ============================================================
-print_header "15. CRIANDO SCRIPTS ÚTEIS"
+print_header "17. CRIANDO SCRIPTS ÚTEIS"
 
 cd /tmp && sudo -u postgres psql -d cgnat_logs << 'EOF' 2>/dev/null
 CREATE USER backup_user WITH PASSWORD 'Backup@2026' SUPERUSER;
 GRANT ALL PRIVILEGES ON DATABASE cgnat_logs TO backup_user;
 EOF
 
-cat > /usr/local/bin/backup_cgnat.sh << 'BACKUP'
+# 17.1 Script de backup
+cat > /usr/local/bin/backup_cgnat.sh << 'EOF'
 #!/bin/bash
 BACKUP_DIR="/backup/cgnat"
 DATE=$(date +%Y%m%d_%H%M%S)
@@ -2426,41 +2571,14 @@ fi
 
 unset PGPASSWORD
 
-# Manter os últimos 30 dias de backups
 find "$BACKUP_DIR" -name "*.dump" -mtime +30 -delete
 
 log "Backup finalizado"
-BACKUP
+EOF
 chmod +x /usr/local/bin/backup_cgnat.sh
 
-# Script de Manutenção Mensal (Cria partições futuras e compacta estatísticas)
-cat > /usr/local/bin/manutencao_cgnat.sh << 'MANUT'
-#!/bin/bash
-cd /tmp && sudo -u postgres psql -d cgnat_logs << 'EOF'
-DO $$
-DECLARE
-    mes_futuro DATE;
-    mes_seguinte DATE;
-    nome_particao TEXT;
-    i INTEGER;
-BEGIN
-    FOR i IN 0..6 LOOP
-        mes_futuro := date_trunc('month', CURRENT_DATE + (i || ' months')::INTERVAL);
-        mes_seguinte := mes_futuro + INTERVAL '1 month';
-        nome_particao := 'cgnat_logs_' || to_char(mes_futuro, 'YYYY_MM');
-        IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE tablename = nome_particao) THEN
-            EXECUTE format('CREATE TABLE %I PARTITION OF cgnat_logs FOR VALUES FROM (%L) TO (%L) WITH (fillfactor = 100)',
-                nome_particao, to_char(mes_futuro, 'YYYY-MM-DD'), to_char(mes_seguinte, 'YYYY-MM-DD'));
-        END IF;
-    END LOOP;
-END $$;
-VACUUM ANALYZE cgnat_logs;
-EOF
-MANUT
-chmod +x /usr/local/bin/manutencao_cgnat.sh
-
-# Script de Monitoramento de Disco
-cat > /usr/local/bin/monitor_disco.sh << 'MONITOR'
+# 17.2 Script de monitoramento de disco
+cat > /usr/local/bin/monitor_disco.sh << 'EOF'
 #!/bin/bash
 echo "=== MONITORAMENTO DE DISCO CGNAT ==="
 echo "Data: $(date)"
@@ -2476,45 +2594,11 @@ du -sh /backup/cgnat/ 2>/dev/null || echo "Nenhum backup"
 echo ""
 echo "📁 /dev/shm:"
 df -h /dev/shm
-MONITOR
+EOF
 chmod +x /usr/local/bin/monitor_disco.sh
 
-# Script para criar partições (herda índices da tabela mãe automaticamente, sem duplicação)
-cat > /usr/local/bin/create_cgnat_partition.sh << 'PART'
-#!/bin/bash
-echo "$(date): Criando partições CGNAT..."
-
-cd /tmp && sudo -u postgres psql -d cgnat_logs << 'SQL'
-DO $$
-DECLARE
-    mes_atual DATE;
-    mes_seguinte DATE;
-    nome_particao TEXT;
-    data_inicio TEXT;
-    data_fim TEXT;
-    i INTEGER;
-BEGIN
-    FOR i IN 0..5 LOOP
-        mes_atual := date_trunc('month', CURRENT_DATE + (i || ' months')::INTERVAL);
-        mes_seguinte := mes_atual + INTERVAL '1 month';
-        data_inicio := to_char(mes_atual, 'YYYY-MM-DD');
-        data_fim := to_char(mes_seguinte, 'YYYY-MM-DD');
-        nome_particao := 'cgnat_logs_' || to_char(mes_atual, 'YYYY_MM');
-        
-        IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE tablename = nome_particao) THEN
-            EXECUTE format('CREATE TABLE %I PARTITION OF cgnat_logs FOR VALUES FROM (%L) TO (%L) WITH (fillfactor = 100)', nome_particao, data_inicio, data_fim);
-            RAISE NOTICE 'Partição % criada', nome_particao;
-        END IF;
-    END LOOP;
-END $$;
-SQL
-
-echo "$(date): Partições criadas."
-PART
-chmod +x /usr/local/bin/create_cgnat_partition.sh
-
-# Script de Sincronização MK-AUTH
-print_header "15.5. CRIANDO SCRIPT DE SINCRONIZAÇÃO MK-AUTH"
+# 17.3 Script de sincronização MK-AUTH (COM expansão de variáveis)
+print_header "17.3. CRIANDO SCRIPT DE SINCRONIZAÇÃO MK-AUTH"
 
 cat > /usr/local/bin/sync_mkauth.sh << EOF
 #!/bin/bash
@@ -2523,7 +2607,6 @@ cat > /usr/local/bin/sync_mkauth.sh << EOF
 
 echo "\$(date): Iniciando sincronização com MK-AUTH..."
 
-# Usando as variáveis do script principal
 MK_AUTH_IP="${MK_AUTH_IP}"
 MK_AUTH_USER="${MK_AUTH_USER}"
 MK_AUTH_PASS="${MK_AUTH_PASS}"
@@ -2537,7 +2620,7 @@ echo "Conectando a \${MK_AUTH_IP}..."
 
 sshpass -p "\${MK_AUTH_PASS}" ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \${MK_AUTH_USER}@\${MK_AUTH_IP} \
 "mysql -u \${DB_USER} -p\${DB_PASS} -B -N -e '
-SELECT 
+SELECT
     login,
     nome,
     ip
@@ -2546,7 +2629,7 @@ WHERE cli_ativado = \"s\"
 AND ip IS NOT NULL
 AND ip != \"\"
 UNION
-SELECT 
+SELECT
     username,
     nome,
     ip
@@ -2559,37 +2642,33 @@ AND ip != \"\"
 if [ -s "\${TMP_FILE}" ]; then
     CLIENTES=\$(wc -l < "\${TMP_FILE}")
     echo "Dados exportados do MK-AUTH: \${CLIENTES} clientes"
-    
+
     sudo -u postgres psql -d cgnat_logs << SQL
-    -- Criar tabela temporária com os dados novos
     CREATE TEMP TABLE temp_clientes (
         login text,
         nome text,
         ip_privado text
     );
-    
+
     COPY temp_clientes (login, nome, ip_privado)
     FROM '\${TMP_FILE}'
     DELIMITER E'\t'
     CSV;
-    
-    -- Adicionar colunas se não existirem
+
     ALTER TABLE clientes ADD COLUMN IF NOT EXISTS ativo BOOLEAN DEFAULT TRUE;
     ALTER TABLE clientes ADD COLUMN IF NOT EXISTS data_inativacao TIMESTAMP;
-    
-    -- Atualizar apenas os campos que vêm do MK-AUTH
+
     UPDATE clientes c
-    SET 
+    SET
         nome = t.nome,
         ip_privado = t.ip_privado::inet,
         ativo = true,
         data_inativacao = NULL
     FROM temp_clientes t
     WHERE c.login = t.login;
-    
-    -- Inserir novos clientes (que não existem)
+
     INSERT INTO clientes (login, nome, ip_privado, ativo)
-    SELECT 
+    SELECT
         t.login,
         t.nome,
         t.ip_privado::inet,
@@ -2597,19 +2676,18 @@ if [ -s "\${TMP_FILE}" ]; then
     FROM temp_clientes t
     LEFT JOIN clientes c ON t.login = c.login
     WHERE c.login IS NULL;
-    
-    -- Marcar como inativo
-    UPDATE clientes 
-    SET ativo = false, 
+
+    UPDATE clientes
+    SET ativo = false,
         data_inativacao = NOW()
     WHERE login NOT IN (SELECT login FROM temp_clientes)
     AND ativo = true;
-    
+
     SELECT 'Clientes ativos: ' || COUNT(*) FILTER (WHERE ativo = true) as ativos,
            'Clientes inativos: ' || COUNT(*) FILTER (WHERE ativo = false) as inativos
     FROM clientes;
 SQL
-    
+
     rm -f "\${TMP_FILE}"
 else
     echo "ERRO: Não foi possível exportar dados do MK-AUTH"
@@ -2621,10 +2699,8 @@ EOF
 chmod +x /usr/local/bin/sync_mkauth.sh
 print_success "Script de sincronização MK-AUTH criado"
 
-# ============================================================
-# 15.9. SCRIPT DE RECUPERAÇÃO DO POSTGRESQL (MANUAL)
-# ============================================================
-print_header "15.9. CRIANDO SCRIPT DE RECUPERAÇÃO DO POSTGRESQL"
+# 17.4 Script de recuperação do PostgreSQL (manual)
+print_header "17.4. CRIANDO SCRIPT DE RECUPERAÇÃO DO POSTGRESQL"
 
 cat > /usr/local/bin/recuperar_postgres.sh << 'EOF'
 #!/bin/bash
@@ -2632,28 +2708,32 @@ cat > /usr/local/bin/recuperar_postgres.sh << 'EOF'
 # RECUPERAÇÃO DO POSTGRESQL (MANUAL)
 # ============================================================
 
+# Carregar variáveis de ambiente do CGNAT
+if [ -f /etc/cgnat/db.env ]; then
+    source /etc/cgnat/db.env
+else
+    echo "❌ Arquivo /etc/cgnat/db.env não encontrado!"
+    echo "   Execute o instalador novamente ou crie o arquivo manualmente."
+    exit 1
+fi
+
 echo "========================================"
 echo "  🔧 RECUPERANDO POSTGRESQL CGNAT"
 echo "  Data: $(date)"
 echo "========================================"
 
-# 1. Parar serviços
 echo "1. Parando serviços..."
-systemctl stop cgnat-parser 2>/dev/null
 systemctl stop postgresql@15-main 2>/dev/null
 systemctl stop postgresql@17-main 2>/dev/null
 
-# 2. Verificar clusters
 echo "2. Verificando clusters..."
 pg_lsclusters
 
-# 3. Remover cluster 17 se existir (Debian 13)
 if pg_lsclusters 2>/dev/null | grep -q "17.*online"; then
     echo "3. Removendo cluster PostgreSQL 17..."
     pg_dropcluster 17 main --stop 2>/dev/null
 fi
 
-# 4. Verificar porta 5432
 echo "4. Verificando porta 5432..."
 if ss -tlnp 2>/dev/null | grep -q ":5432"; then
     echo "  ⚠️ Porta 5432 ocupada. Matando processo..."
@@ -2661,7 +2741,6 @@ if ss -tlnp 2>/dev/null | grep -q ":5432"; then
     sleep 2
 fi
 
-# 5. Tentar iniciar PostgreSQL 15
 echo "5. Iniciando PostgreSQL 15..."
 pg_ctlcluster 15 main start --force 2>/dev/null
 
@@ -2676,7 +2755,6 @@ fi
 
 sleep 3
 
-# 6. Verificar resultado
 echo ""
 echo "6. Status final:"
 pg_lsclusters
@@ -2685,24 +2763,16 @@ if pg_lsclusters 2>/dev/null | grep -q "15.*online"; then
     echo ""
     echo "  ✅ PostgreSQL 15 rodando com sucesso!"
 
-    # Recriar usuários se necessário
     echo ""
     echo "7. Verificando usuários..."
     sudo -u postgres psql -c "SELECT 1 FROM pg_user WHERE usename='cgnat_admin';" 2>/dev/null | grep -q 1 || {
         echo "  🔄 Recriando usuários..."
-        sudo -u postgres psql -c "CREATE USER cgnat_parser WITH PASSWORD 'Wbt@07717125';" 2>/dev/null
-        sudo -u postgres psql -c "CREATE USER cgnat_admin WITH PASSWORD 'Wbt@07717125';" 2>/dev/null
-        sudo -u postgres psql -c "CREATE DATABASE cgnat_logs OWNER cgnat_parser;" 2>/dev/null
-        sudo -u postgres psql -c "GRANT ALL PRIVILEGES ON DATABASE cgnat_logs TO cgnat_parser;" 2>/dev/null
+        sudo -u postgres psql -c "CREATE USER cgnat_sync WITH PASSWORD '${DB_PASS_SYNC}';" 2>/dev/null
+        sudo -u postgres psql -c "CREATE USER cgnat_admin WITH PASSWORD '${DB_PASS_CGNAT}';" 2>/dev/null
+        sudo -u postgres psql -c "CREATE DATABASE cgnat_logs OWNER cgnat_sync;" 2>/dev/null
+        sudo -u postgres psql -c "GRANT ALL PRIVILEGES ON DATABASE cgnat_logs TO cgnat_sync;" 2>/dev/null
         sudo -u postgres psql -c "GRANT ALL PRIVILEGES ON DATABASE cgnat_logs TO cgnat_admin;" 2>/dev/null
     }
-
-    # NÃO CHAMAR O RECUPERAR_PARSER AQUI!
-    # O parser é gerenciado pelo systemd (Restart=always)
-    if ! systemctl is-active --quiet cgnat-parser 2>/dev/null; then
-        echo "  🔄 Iniciando parser..."
-        systemctl restart cgnat-parser
-    fi
 
     echo ""
     echo "  ✅ Recuperação concluída!"
@@ -2718,59 +2788,9 @@ EOF
 chmod +x /usr/local/bin/recuperar_postgres.sh
 print_success "Script de recuperação do PostgreSQL criado (manual)"
 
-# ============================================================
-# 15.11. SCRIPTS DE RECUPERAÇÃO DE BACKUP DUMP ANTIGO
-# ============================================================
-print_header "15.11. CONFIGURANDO SCRIPTS DE RECUPERAÇÃO DE DUMPS ANTIGOS"
+# 17.5 Script de reinício de todos os serviços
+print_header "17.5. CRIANDO SCRIPT DE REINÍCIO DE SERVIÇOS"
 
-# Script para recuperar backup de dump para consultas futuras
-cat > /usr/local/bin/gerenciar_particao_web.sh << 'EOF'
-#!/bin/bash
-ACAO="$1"
-MES="$2"
-
-if [[ ! "$MES" =~ ^20[0-9]{2}_(0[1-9]|1[0-2])$ ]]; then
-    echo "ERRO: Formato de mês inválido."
-    exit 1
-fi
-
-MES_ATUAL=$(date +%Y_%m)
-MES_ANTERIOR=$(date -d "last month" +%Y_%m)
-ARQ_DUMP="/backup/cgnat/mensal/cgnat_logs_${MES}.dump"
-
-if [ "$ACAO" = "restaurar" ]; then
-    if [ ! -f "$ARQ_DUMP" ]; then
-        echo "ERRO: Arquivo $ARQ_DUMP não encontrado."
-        exit 1
-    fi
-    cd /tmp && sudo -u postgres pg_restore -d cgnat_logs -t "cgnat_logs_${MES}" "$ARQ_DUMP" 2>/dev/null
-    echo "OK: Partição ${MES//_/\/} restaurada com sucesso! Já pode pesquisar no formulário abaixo."
-elif [ "$ACAO" = "remover" ]; then
-    if [ "$MES" = "$MES_ATUAL" ] || [ "$MES" = "$MES_ANTERIOR" ]; then
-        echo "ERRO: Proteção ativa — não é permitido remover o mês atual ou o mês anterior."
-        exit 1
-    fi
-    cd /tmp && sudo -u postgres psql -d cgnat_logs -c "DROP TABLE IF EXISTS cgnat_logs_${MES};" >/dev/null
-    echo "OK: Partição ${MES//_/\/} removida do banco ativo (o backup mensal continua salvo em disco)."
-else
-    echo "ERRO: Ação inválida."
-    exit 1
-fi
-EOF
-
-chmod 750 /usr/local/bin/gerenciar_particao_web.sh
-chown root:www-data /usr/local/bin/gerenciar_particao_web.sh
-
-echo "www-data ALL=(root) NOPASSWD: /usr/local/bin/gerenciar_particao_web.sh" > /etc/sudoers.d/cgnat-particoes
-chmod 440 /etc/sudoers.d/cgnat-particoes
-print_success "✅ Script de restauração web configurado"
-
-# ============================================================
-# 15.12. SCRIPTS DE RECUPERAÇÃO MANUAIS (SEM BOOT)
-# ============================================================
-print_header "15.12. CONFIGURANDO SCRIPTS MANUAIS (SEM BOOT)"
-
-# Script para reiniciar todos os serviços IPv6 LGPD
 cat > /usr/local/bin/reiniciar_tudo.sh << 'EOF'
 #!/bin/bash
 # ============================================================
@@ -2788,874 +2808,94 @@ systemctl restart postgresql@15-main
 echo "2. Reiniciando Apache..."
 systemctl restart apache2
 
-echo "3. Reiniciando Cron (Sync IPv6 / MK-AUTH)..."
+echo "3. Reiniciando Cron..."
 systemctl restart cron
 
 echo ""
-echo "✅ Serviços reiniciados!"
+echo "4. Verificando status dos serviços:"
+for svc in postgresql@15-main apache2 cron; do
+    if systemctl is-active --quiet "$svc"; then
+        echo "  ✅ $svc: ativo"
+    else
+        echo "  ❌ $svc: INATIVO"
+    fi
+done
+
+echo ""
+echo "========================================"
+echo "  ✅ REINÍCIO CONCLUÍDO"
 echo "========================================"
 EOF
-
 chmod +x /usr/local/bin/reiniciar_tudo.sh
-print_success "✅ Script 'reiniciar_tudo.sh' criado"
+print_success "Script de reinício criado"
 
 # ============================================================
-# 15.13. CRIANDO RESUMO DE RECUPERAÇÃO (VERSÃO IPv6 ONLY)
+# BLOCO 18 — FINALIZAÇÃO E VALIDAÇÃO
 # ============================================================
-print_header "15.13. CRIANDO RESUMO DE RECUPERAÇÃO"
+print_header "18. FINALIZAÇÃO E VALIDAÇÃO"
 
-cat > /root/COMANDOS_IPV6.txt << EOF
-============================================================
-   📋 COMANDOS PARA RECUPERAÇÃO DO SISTEMA IPv6 LGPD
-============================================================
-
-🔹 VERIFICAR STATUS
-  monitor_cgnat.sh             # Dashboard em tempo real
-
-🔹 RECUPERAR POSTGRESQL (SE CORROMPER)
-  /usr/local/bin/recuperar_postgres.sh
-
-🔹 REINICIAR TUDO DE UMA VEZ
-  /usr/local/bin/reiniciar_tudo.sh
-
-🔹 VERIFICAR LOGS DE SINCRONIZAÇÃO
-  tail -f /var/log/cgnat/sync_ipv6.log
-  tail -f /var/log/cgnat/sync_mkauth.log
-
-🔹 TESTAR TELEGRAM
-  /usr/local/bin/check_space.sh --test
-
-🔹 SINCRONIZAR CLIENTES MANUALMENTE
-  /usr/local/bin/sync_mkauth.sh
-  /usr/local/bin/sync_ipv6_mikrotik.sh
-
-🔹 MONITORAMENTO DE DISCO
-  /usr/local/bin/check_space.sh
-  /usr/local/bin/monitor_disco.sh
-  
-🔹 EXPORTAR CLIENTES SEM IPv6 (CSV)
-  cd /tmp && sudo -u postgres psql -d cgnat_logs -c "\\copy (SELECT login, nome, ip_privado FROM clientes WHERE ativo = TRUE AND (ipv6_prefix IS NULL OR ipv6_prefix = '') ORDER BY login) TO '/tmp/clientes_sem_ipv6.csv' CSV HEADER"
-
-============================================================
-  SISTEMA INSTALADO EM: $(date '+%d/%m/%Y %H:%M:%S')
-  HOST: $(hostname)
-============================================================
-EOF
-
-print_success "✅ Resumo salvo em /root/COMANDOS_IPV6.txt"
-print_info "📋 Para visualizar: cat /root/COMANDOS_IPV6.txt"
-
-# Script de Monitoramento do /dev/shm
-cat > /usr/local/bin/clean_shm.sh << 'EOF'
-#!/bin/bash
-USO=$(df -P /dev/shm | awk 'NR==2 {print $5}' | tr -d '%')
-
-if [ $USO -gt 90 ]; then
-    echo "$(date): /dev/shm com $USO% de uso - limpando..." >> /var/log/cgnat/shm_clean.log
-    rm -rf /dev/shm/PostgreSQL.* 2>/dev/null
-    rm -rf /dev/shm/sem.* 2>/dev/null
-    systemctl restart postgresql@15-main 2>/dev/null || true
-fi
-EOF
-chmod +x /usr/local/bin/clean_shm.sh
-
-print_success "Scripts criados com sucesso!"
-
-# Script de Monitoramento da saúde do programa
-print_header "15.14. CRIANDO SCRIPT DE MONITORAMENTO"
-
-cat > /usr/local/bin/monitor_cgnat.sh << 'EOF'
-#!/bin/bash
-# ============================================================
-# MONITORAMENTO IPv6 LGPD - DASHBOARD EM TEMPO REAL
-# ============================================================
-
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-BLUE='\033[0;34m'
-CYAN='\033[0;36m'
-MAGENTA='\033[0;35m'
-NC='\033[0m'
-BOLD='\033[1m'
-
-show_dashboard() {
-    clear
-    echo "==============================================================================="
-    echo "               🌐 DASHBOARD IPv6 LGPD - $(date '+%d/%m/%Y %H:%M:%S')"
-    echo "==============================================================================="
-    echo ""
-
-    # SERVIÇOS
-    echo -e "${CYAN}🔹 SERVIÇOS:${NC}"
-    if systemctl is-active --quiet postgresql@15-main 2>/dev/null; then
-        echo -e "  ${GREEN}✅${NC} postgresql@15-main: rodando"
+print_info "Verificando serviços essenciais..."
+SERVICOS_OK=true
+for svc in postgresql@15-main apache2 cron; do
+    if systemctl is-active --quiet "$svc"; then
+        print_success "  ✅ $svc: ativo"
     else
-        echo -e "  ${RED}❌${NC} postgresql@15-main: PARADO!"
+        print_warning "  ⚠️ $svc: INATIVO"
+        SERVICOS_OK=false
     fi
-    
-    if systemctl is-active --quiet apache2 2>/dev/null; then
-        echo -e "  ${GREEN}✅${NC} apache2: rodando"
-    else
-        echo -e "  ${RED}❌${NC} apache2: PARADO!"
-    fi
-
-    if systemctl is-active --quiet cron 2>/dev/null; then
-        echo -e "  ${GREEN}✅${NC} cron (sync IPv6): rodando"
-    else
-        echo -e "  ${RED}❌${NC} cron (sync IPv6): PARADO!"
-    fi
-    echo ""
-
-    # HISTÓRICO IPv6
-    echo -e "${CYAN}🔹 HISTÓRICO IPv6:${NC}"
-    TOTAL_HIST=$(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM historico_ipv6;" 2>/dev/null | xargs)
-    ATIVOS_HIST=$(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM historico_ipv6 WHERE ativo = TRUE;" 2>/dev/null | xargs)
-    ULTIMO_SYNC=$(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT MAX(atualizado_em) FROM historico_ipv6;" 2>/dev/null | xargs)
-    
-    echo -e "  ${MAGENTA}📊${NC} Total de registros: ${BOLD}${TOTAL_HIST:-0}${NC}"
-    echo -e "  ${MAGENTA}🟢${NC} Prefixos ativos agora: ${BOLD}${ATIVOS_HIST:-0}${NC}"
-    [ ! -z "$ULTIMO_SYNC" ] && echo -e "  ${MAGENTA}🕐${NC} Última atualização Mikrotik: ${ULTIMO_SYNC}"
-    echo ""
-
-    # ESPAÇO
-    echo -e "${CYAN}🔹 ESPAÇO:${NC}"
-    echo -e "  ${MAGENTA}💾${NC} Disco: $(df -Ph / | awk 'NR==2 {print $3 " de " $2 " (" $5 ")"}')"
-    echo -e "  ${MAGENTA}💾${NC} /dev/shm: $(df -Ph /dev/shm | awk 'NR==2 {print $3 " de " $2 " (" $5 ")"}')"
-    DB_SIZE=$(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT pg_size_pretty(pg_database_size('cgnat_logs'));" 2>/dev/null | xargs)
-    echo -e "  ${MAGENTA}🗄️${NC} Banco: ${DB_SIZE:-N/A}"
-    echo ""
-
-    # AUTOVACUUM
-    echo -e "${CYAN}🔹 AUTOVACUUM:${NC}"
-    AUTOVACUUM_DATA=$(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -A -F'|' -c "
-    SELECT relname, n_live_tup, n_dead_tup, 
-           round(n_dead_tup::numeric / NULLIF(n_live_tup, 0) * 100, 2) as perc_mortos
-    FROM pg_stat_all_tables 
-    WHERE schemaname = 'public' AND relname = 'historico_ipv6' AND n_live_tup > 0;
-    " 2>/dev/null | tr -d ' ')
-    
-    if [ ! -z "$AUTOVACUUM_DATA" ] && [ "$AUTOVACUUM_DATA" != " " ]; then
-        TABELA=$(echo "$AUTOVACUUM_DATA" | cut -d'|' -f1)
-        VIVOS=$(echo "$AUTOVACUUM_DATA" | cut -d'|' -f2)
-        MORTOS=$(echo "$AUTOVACUUM_DATA" | cut -d'|' -f3)
-        PERC=$(echo "$AUTOVACUUM_DATA" | cut -d'|' -f4)
-        if [ "$PERC" = "0.00" ] || [ -z "$PERC" ]; then
-            echo -e "  ${GREEN}✅${NC} ${TABELA}: ${VIVOS} vivos, 0 mortos"
-        else
-            echo -e "  ${YELLOW}⚠️${NC} ${TABELA}: ${VIVOS} vivos, ${MORTOS} mortos (${PERC}%)"
-        fi
-    else
-        echo -e "  ${YELLOW}⚠️${NC} Aguardando estatísticas..."
-    fi
-    echo ""
-
-    # CLIENTES
-    echo -e "${CYAN}🔹 CLIENTES:${NC}"
-    echo -e "  ${MAGENTA}👥${NC} Total: $(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM clientes;" 2>/dev/null | xargs || echo 0)"
-    echo -e "  ${MAGENTA}👥${NC} Ativos: $(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM clientes WHERE ativo = true;" 2>/dev/null | xargs || echo 0)"
-    echo -e "  ${MAGENTA}🌐${NC} Com IPv6: $(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM clientes WHERE ipv6_prefix IS NOT NULL AND ipv6_prefix <> '';" 2>/dev/null | xargs || echo 0)"
-    echo ""
-
-    # ALERTAS
-    echo -e "${CYAN}🔹 ALERTAS:${NC}"
-    DISCO_PERC=$(df -P / | awk 'NR==2 {print $5}' | tr -d '%')
-    ALERTA=0
-    if [ -n "$DISCO_PERC" ] && [ "$DISCO_PERC" -gt 80 ]; then
-        echo -e "  ${RED}⚠️${NC} Disco em ${DISCO_PERC}%"
-        ALERTA=1
-    fi
-    if [ -f /var/log/cgnat/sync_ipv6.log ]; then
-        ERRORS=$(tail -50 /var/log/cgnat/sync_ipv6.log 2>/dev/null | grep -ciE "error|traceback|failed")
-        if [ "$ERRORS" -gt 0 ]; then
-            echo -e "  ${RED}⚠️${NC} ${ERRORS} falhas recentes em sync_ipv6.log"
-            ALERTA=1
-        fi
-    fi
-    if [ $ALERTA -eq 0 ]; then
-        echo -e "  ${GREEN}✅${NC} Nenhum erro"
-    fi
-
-    echo ""
-    echo "==============================================================================="
-    echo "  🔄 Atualiza a cada 5 segundos | Ctrl+C para sair"
-	echo ""
-    echo "  ✅ Para retornar ao Dashboard use o comando : monitor_cgnat.sh"
-    echo "==============================================================================="
-}
-
-while true; do
-    show_dashboard
-    sleep 5
-done
-EOF
-
-chmod +x /usr/local/bin/monitor_cgnat.sh
-print_success "✅ Script de monitoramento IPv6 criado"
-
-# Script de Monitoramento de espaço em disco Alertas Telegram
-print_header "CRIANDO SCRIPT DE ALERTA TELEGRAM"
-
-cat > /usr/local/bin/check_space.sh << EOF
-#!/bin/bash
-# ============================================================
-# ALERTA DE ESPAÇO EM DISCO E RESUMO DIÁRIO - IPv6 LGPD (TELEGRAM)
-# ============================================================
-
-VERDE='\033[0;32m'
-VERMELHO='\033[0;31m'
-AMARELO='\033[1;33m'
-AZUL='\033[0;34m'
-NC='\033[0m'
-
-TELEGRAM_TOKEN="${TEL_TOKEN}"
-TELEGRAM_CHAT_ID="${TEL_CHAT_ID}"
-TELEGRAM_ENVIO="${TEL_ENVIO}"
-MAX_TENTATIVAS="${MAX_TENTATIVAS}"
-
-LIMITE_DISCO=75
-LIMITE_SHM=80
-LOG_FILE="/var/log/cgnat/space_alerts.log"
-TEMP_FILE="/tmp/telegram_alert_last.txt"
-
-log_msg() {
-    echo "\$(date '+%Y-%m-%d %H:%M:%S') - \$1" >> "\$LOG_FILE"
-}
-
-enviar_telegram() {
-    local MENSAGEM="\$1"
-    local TENTATIVAS=0
-    
-    if [ "\$TELEGRAM_ENVIO" = "SIM" ]; then
-        while [ \$TENTATIVAS -lt \$MAX_TENTATIVAS ]; do
-            curl -s -X POST "https://telegram.org{TELEGRAM_TOKEN}/sendMessage" \\
-                -d chat_id="\${TELEGRAM_CHAT_ID}" \\
-                -d text="\${MENSAGEM}" \\
-                -d parse_mode="HTML" > /dev/null 2>&1
-            
-            if [ \$? -eq 0 ]; then
-                echo -e "\${VERDE}✅ Mensagem enviada ao Telegram\${NC}"
-                log_msg "✅ Mensagem enviada ao Telegram"
-                return 0
-            fi
-            
-            TENTATIVAS=\$((TENTATIVAS + 1))
-            echo -e "\${AMARELO}⚠️ Tentativa \$TENTATIVAS de \$MAX_TENTATIVAS falhou. Tentando novamente...\${NC}"
-            log_msg "⚠️ Tentativa \$TENTATIVAS de \$MAX_TENTATIVAS falhou"
-            sleep 2
-        done
-        
-        echo -e "\${VERMELHO}❌ ERRO: Não foi possível enviar mensagem ao Telegram após \$MAX_TENTATIVAS tentativas\${NC}"
-        log_msg "❌ ERRO: Falha ao enviar mensagem ao Telegram após \$MAX_TENTATIVAS tentativas"
-        return 1
-    else
-        echo -e "\${AMARELO}ℹ️ Envio para Telegram desativado\${NC}"
-        log_msg "ℹ️ Envio para Telegram desativado"
-        return 0
-    fi
-}
-
-gerar_mensagem() {
-    local TIPO="\$1"
-    local VALOR1="\$2"
-    local VALOR2="\$3"
-    local VALOR3="\$4"
-    local VALOR4="\$5"
-    local VALOR5="\$6"
-    local HOST=\$(hostname)
-    local DATA=\$(date '+%d/%m/%Y %H:%M:%S')
-    
-    case "\$TIPO" in
-        "DISCO")
-            echo "🚨 ALERTA DE ESPAÇO EM DISCO - IPv6 LGPD
-
-📌 Host: \${HOST}
-🕐 Data/Hora: \${DATA}
-
-📊 DISCO:
-   Usado: \${VALOR3}
-   Uso: \${VALOR1}% (Limite: \${VALOR2}%)
-
-⚠️ AÇÃO RECOMENDADA:
-   - Verificar logs antigos em /var/log/cgnat/
-   - Verificar backups antigos em /backup/cgnat/
-
-🔗 Dashboard: http://\${HOST}/cgnat/"
-            ;;
-            
-        "SHM")
-            echo "⚠️ ALERTA DE /dev/shm - IPv6 LGPD
-
-📌 Host: \${HOST}
-🕐 Data/Hora: \${DATA}
-
-💾 /dev/shm:
-   Uso: \${VALOR1}% (Limite: \${VALOR2}%)
-   Detalhe: \${VALOR3}
-
-🔗 Dashboard: http://\${HOST}/cgnat/"
-            ;;
-            
-        "RESUMO")
-            echo "📊 RESUMO DIÁRIO - IPv6 LGPD
-
-📌 Host: \${HOST}
-🕐 Data/Hora: \${DATA}
-
-💾 DISCO:
-   \${VALOR3}
-
-🗄️ BANCO DE DADOS:
-   Tamanho: \${VALOR1}
-   Alocações hoje: \${VALOR4}
-   Prefixos ativos: \${VALOR5}
-
-👥 CLIENTES:
-   Total: \${VALOR2}
-
-🔗 Dashboard: http://\${HOST}/cgnat/"
-            ;;
-            
-        *)
-            echo "📊 ALERTA IPv6 LGPD
-
-📌 Host: \${HOST}
-🕐 Data/Hora: \${DATA}
-
-⚠️ Detalhe: \${VALOR3}"
-            ;;
-    esac
-}
-
-enviar_resumo_diario() {
-    local FORCAR="\$1"
-    HOJE=\$(date +%Y%m%d)
-    
-    if [ "\$FORCAR" != "force" ] && [ -f "\$TEMP_FILE" ]; then
-        ULTIMO_ENVIO=\$(cat "\$TEMP_FILE")
-        if [ "\$ULTIMO_ENVIO" = "\$HOJE" ]; then
-            echo -e "\${AMARELO}ℹ️ Resumo já enviado hoje. Use --resumo-force para forçar.\${NC}"
-            return 0
-        fi
-    fi
-    
-    DISCO_INFO=\$(df -Ph / | awk 'NR==2 {print \$3 " de " \$2 " (" \$5 ")"}')
-    DB_SIZE=\$(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT pg_size_pretty(pg_database_size('cgnat_logs'));" 2>/dev/null | xargs)
-    TOTAL_CLIENTES=\$(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM clientes;" 2>/dev/null | xargs)
-    LOGS_HOJE=\$(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM historico_ipv6 WHERE DATE(data_inicio) = CURRENT_DATE;" 2>/dev/null | xargs)
-    TOTAL_ATIVOS=\$(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM historico_ipv6 WHERE ativo = TRUE;" 2>/dev/null | xargs)
-    
-    MENSAGEM=\$(gerar_mensagem "RESUMO" "\$DB_SIZE" "\$TOTAL_CLIENTES" "\$DISCO_INFO" "\$LOGS_HOJE" "\$TOTAL_ATIVOS")
-    enviar_telegram "\$MENSAGEM"
-    echo "\$HOJE" > "\$TEMP_FILE"
-}
-
-verificar_espaco() {
-    log_msg "========================================"
-    log_msg "Verificando espaço em disco..."
-    
-    USO_DISCO=\$(df -P / | awk 'NR==2 {print \$5}' | tr -d '%')
-    DISCO_INFO=\$(df -Ph / | awk 'NR==2 {print \$3 " de " \$2}')
-    
-    if [ -n "\$USO_DISCO" ] && [ "\$USO_DISCO" -gt "\$LIMITE_DISCO" ]; then
-        log_msg "⚠️ ALERTA: Disco em \${USO_DISCO}%"
-        MENSAGEM=\$(gerar_mensagem "DISCO" "\$USO_DISCO" "\$LIMITE_DISCO" "\$DISCO_INFO")
-        enviar_telegram "\$MENSAGEM"
-    else
-        log_msg "✅ Disco: \${USO_DISCO}% (OK)"
-    fi
-    
-    USO_SHM=\$(df -P /dev/shm | awk 'NR==2 {print \$5}' | tr -d '%')
-    SHM_INFO=\$(df -Ph /dev/shm | awk 'NR==2 {print \$3 " de " \$2}')
-    
-    if [ -n "\$USO_SHM" ] && [ "\$USO_SHM" -gt "\$LIMITE_SHM" ]; then
-        log_msg "⚠️ ALERTA: /dev/shm em \${USO_SHM}%"
-        MENSAGEM=\$(gerar_mensagem "SHM" "\$USO_SHM" "\$LIMITE_SHM" "\$SHM_INFO")
-        enviar_telegram "\$MENSAGEM"
-    else
-        log_msg "✅ /dev/shm: \${USO_SHM}% (OK)"
-    fi
-}
-
-mkdir -p /var/log/cgnat
-
-case "\$1" in
-    --resumo|resumo)
-        enviar_resumo_diario
-        ;;
-    --resumo-force|resumo-force)
-        enviar_resumo_diario "force"
-        ;;
-    --test|test)
-        echo -e "\${AZUL}🧪 TESTE DE ENVIO AO TELEGRAM\${NC}"
-        enviar_telegram "🧪 Teste de conexão - IPv6 LGPD%0A%0ASistema funcionando!%0AHost: \$(hostname)%0AData: \$(date)"
-        ;;
-    *)
-        verificar_espaco
-        ;;
-esac
-EOF
-
-chmod +x /usr/local/bin/check_space.sh
-print_success "Script de alerta Telegram IPv6 criado com sucesso!"
-
-# ============================================================
-# 15.5. EXECUTAR SINCRONIZAÇÃO INICIAL MKAUTH
-# ============================================================
-print_header "15.5. EXECUTANDO SINCRONIZAÇÃO INICIAL"
-
-print_info "Populando tabela clientes com dados do MK-AUTH..."
-/usr/local/bin/sync_mkauth.sh
-
-if [ $? -eq 0 ]; then
-    print_success "Sincronização inicial concluída"
-    TOTAL_CLIENTES=$(sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM clientes;" | xargs)
-    print_info "Total de clientes importados: ${TOTAL_CLIENTES}"
-else
-    print_warning "Sincronização inicial falhou. Execute manualmente: /usr/local/bin/sync_mkauth.sh"
-fi
-
-print_success "Sincronização inicial finalizada"
-
-# ============================================================
-# 15.6. SINCRONIZAÇÃO IPv6 MIKROTIK ROUTEROS (TRANSAÇÃO ÚNICA)
-# ============================================================
-apt-get update -qq && apt-get install -y sshpass >/dev/null 2>&1
-
-cat > /usr/local/bin/sync_ipv6_mikrotik.sh << EOF
-#!/bin/bash
-echo "\$(date): Iniciando sincronização IPv6 do MikroTik..."
-
-MIKROTIK_IP="${MIKROTIK_IP}"
-MIKROTIK_USER="${MIKROTIK_USER}"
-MIKROTIK_PASS="${MIKROTIK_PASS}"
-MIKROTIK_PORT="${MIKROTIK_PORT}"
-TMP_FILE="/tmp/mk_ipv6_binding_\$\$.txt"
-SQL_FILE="/tmp/mk_ipv6_sync_\$\$.sql"
-
-# Coletar bindings IPv6 ativos via SSH no MikroTik (RouterOS v6 e v7)
-sshpass -p "\$MIKROTIK_PASS" ssh \
-    -p "\$MIKROTIK_PORT" \
-    -o StrictHostKeyChecking=no \
-    -o ConnectTimeout=10 \
-    "\$MIKROTIK_USER@\$MIKROTIK_IP" "/ipv6 dhcp-server binding print detail terse without-paging where status=bound" > "\$TMP_FILE" 2>/dev/null
-
-if [ ! -s "\$TMP_FILE" ]; then
-    echo "❌ ERRO: Não foi possível coletar dados do MikroTik em \$MIKROTIK_IP (porta \$MIKROTIK_PORT)"
-    rm -f "\$TMP_FILE"
-    exit 1
-fi
-
-echo "BEGIN;" > "\$SQL_FILE"
-echo "CREATE TEMP TABLE tmp_ipv6_ativos (login VARCHAR(100), ipv6_prefix VARCHAR(50));" >> "\$SQL_FILE"
-
-UPDATED=0
-
-while IFS= read -r line; do
-    line=\$(echo "\$line" | tr -d '\r')
-    
-    # Extrair o prefixo IPv6 (address=2804:.../56)
-    prefix=\$(echo "\$line" | grep -oE 'address=[^ ]+' | cut -d'=' -f2 | tr -d "'")
-    
-    # Extrair o login PPPoE de server=<pppoe-usuario>
-    login=\$(echo "\$line" | grep -oE 'server=<pppoe-[^>]+>' | sed 's/^server=<pppoe-//;s/>$//' | tr -d "'")
-    
-    if [ -n "\$login" ] && [ -n "\$prefix" ]; then
-        echo "INSERT INTO tmp_ipv6_ativos VALUES ('\$login', '\$prefix');" >> "\$SQL_FILE"
-        UPDATED=\$((UPDATED + 1))
-    fi
-done < "\$TMP_FILE"
-
-cat >> "\$SQL_FILE" << 'SQL_END'
--- 1. Encerrar registros de quem desconectou ou mudou de prefixo
-UPDATE historico_ipv6 h
-SET data_fim = NOW(), ativo = false, atualizado_em = NOW()
-WHERE h.ativo = true
-AND NOT EXISTS (
-    SELECT 1 FROM tmp_ipv6_ativos t
-    WHERE t.login = h.login AND UPPER(t.ipv6_prefix) = UPPER(h.ipv6_prefix)
-);
-
--- 2. Abrir novo registro para prefixos recém-alocados
-INSERT INTO historico_ipv6 (login, ipv6_prefix, data_inicio, ativo, criado_em, atualizado_em)
-SELECT t.login, t.ipv6_prefix, NOW(), true, NOW(), NOW()
-FROM tmp_ipv6_ativos t
-WHERE NOT EXISTS (
-    SELECT 1 FROM historico_ipv6 h
-    WHERE h.login = t.login AND UPPER(h.ipv6_prefix) = UPPER(t.ipv6_prefix) AND h.ativo = true
-);
-
--- 3. Atualizar timestamp de sincronização e tabela clientes
-UPDATE historico_ipv6 SET atualizado_em = NOW() WHERE ativo = true;
-
-UPDATE clientes c
-SET ipv6_prefix = t.ipv6_prefix, ipv6_atualizado = NOW()
-FROM tmp_ipv6_ativos t
-WHERE c.login = t.login;
-
-COMMIT;
-SQL_END
-
-cd /tmp && sudo -u postgres psql -d cgnat_logs -q -f "\$SQL_FILE" >/dev/null 2>&1
-
-echo "✅ Sincronização IPv6 MikroTik concluída. Bindings processados: \$UPDATED"
-cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(DISTINCT login) FROM historico_ipv6 WHERE ativo = true;" 2>/dev/null | xargs
-
-rm -f "\$TMP_FILE" "\$SQL_FILE"
-EOF
-
-chmod +x /usr/local/bin/sync_ipv6_mikrotik.sh
-print_success "Script de sincronização IPv6 MikroTik criado"
-
-# ============================================================
-# 15.6.1. EXECUTAR SINCRONIZAÇÃO IPv6 INICIAL MIKROTIK (COM BARRA + TIMEOUT)
-# ============================================================
-print_header "15.6.1. EXECUTANDO SINCRONIZAÇÃO IPv6 INICIAL"
-
-print_info "Coletando IPv6 dos clientes no MikroTik RouterOS..."
-
-# Marcar tempo de início
-INICIO=$(date +%s)
-
-echo ""
-echo "⏳ Aguardando sincronização com o MikroTik..."
-echo "📡 Conectando ao MikroTik em ${MIKROTIK_IP} (porta ${MIKROTIK_PORT})..."
-echo ""
-
-# ============================================================
-# FUNÇÃO MOSTRAR PROGRESSO (MANTIDA)
-# ============================================================
-mostrar_progresso() {
-    local atual=$1
-    local total=$2
-    
-    if [ -z "$total" ] || [ "$total" -eq 0 ]; then
-        printf "\r   ⏳ Processando... (%d clientes sincronizados)" "$atual"
-        return
-    fi
-    
-    local tamanho=50
-    local progresso=$((atual * tamanho / total))
-    local restante=$((tamanho - progresso))
-    
-    local barra=""
-    for ((i=0; i<progresso; i++)); do
-        barra="${barra}█"
-    done
-    for ((i=0; i<restante; i++)); do
-        barra="${barra}░"
-    done
-    
-    printf "\r   [%s] %3d%% (%d/%d)" "$barra" $((atual * 100 / total)) $atual $total
-}
-
-# ============================================================
-# INICIAR SINCRONIZAÇÃO EM BACKGROUND
-# ============================================================
-/usr/local/bin/sync_ipv6_mikrotik.sh &
-PID=$!
-
-# Buscar clientes ATIVOS
-TOTAL_CLIENTES=$(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM clientes WHERE ativo = true;" 2>/dev/null | xargs)
-
-if [ -z "$TOTAL_CLIENTES" ] || [ "$TOTAL_CLIENTES" -eq 0 ]; then
-    TOTAL_CLIENTES=0
-    print_warning "Não foi possível obter total de clientes ativos. Acompanhando apenas o número processado."
-fi
-
-# ============================================================
-# BARRA DE PROGRESSO COM TIMEOUT DE 300 SEGUNDOS
-# ============================================================
-ATUAL=0
-TIMEOUT=300
-CONTADOR=0
-
-echo ""
-echo "📊 Progresso da sincronização:"
-echo ""
-
-while kill -0 $PID 2>/dev/null && [ $CONTADOR -lt $TIMEOUT ]; do
-    ATUAL=$(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM clientes WHERE ipv6_atualizado IS NOT NULL AND ipv6_atualizado > NOW() - INTERVAL '5 minutes';" 2>/dev/null | xargs)
-    ATUAL=${ATUAL:-0}
-    
-    if [ "$TOTAL_CLIENTES" -eq 0 ]; then
-        printf "\r   ⏳ Processando... (%d clientes sincronizados)" "$ATUAL"
-    else
-        if [ $ATUAL -gt $TOTAL_CLIENTES ]; then
-            ATUAL=$TOTAL_CLIENTES
-        fi
-        mostrar_progresso $ATUAL $TOTAL_CLIENTES
-    fi
-    
-    sleep 2
-    CONTADOR=$((CONTADOR + 2))
 done
 
-# ============================================================
-# VERIFICAR RESULTADO
-# ============================================================
-if kill -0 $PID 2>/dev/null; then
-    echo ""
-    echo "   ⚠️ Timeout de ${TIMEOUT} segundos. Finalizando..."
-    kill -9 $PID 2>/dev/null
-    wait $PID 2>/dev/null
-    STATUS=124
+print_info "Verificando conexão com PostgreSQL..."
+if sudo -u postgres psql -d cgnat_logs -c "SELECT 1;" >/dev/null 2>&1; then
+    print_success "  ✅ Banco cgnat_logs acessível"
 else
-    wait $PID
-    STATUS=$?
+    print_warning "  ⚠️ Não foi possível conectar ao banco"
 fi
 
-echo ""
-if [ "$TOTAL_CLIENTES" -eq 0 ]; then
-    echo "   ✅ Processo finalizado! Clientes sincronizados: $ATUAL"
+print_info "Verificando tabelas..."
+TABELAS=$(sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='public';" 2>/dev/null | tr -d ' ')
+if [ "$TABELAS" -ge 4 ] 2>/dev/null; then
+    print_success "  ✅ $TABELAS tabelas encontradas"
 else
-    mostrar_progresso $TOTAL_CLIENTES $TOTAL_CLIENTES
-fi
-echo ""
-echo ""
-
-# ============================================================
-# CALCULAR TEMPO
-# ============================================================
-FIM=$(date +%s)
-DURACAO=$((FIM - INICIO))
-MINUTOS=$((DURACAO / 60))
-SEGUNDOS=$((DURACAO % 60))
-
-# ============================================================
-# TRATAMENTO DO RESULTADO
-# ============================================================
-if [ $STATUS -eq 0 ]; then
-    echo "✅ Sincronização IPv6 concluída em ${MINUTOS}m${SEGUNDOS}s!"
-    print_success "Sincronização IPv6 inicial finalizada"
-    
-    TOTAL_IPV6=$(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM clientes WHERE ipv6_prefix IS NOT NULL;" 2>/dev/null | xargs)
-    echo "   📊 Total de clientes com IPv6: ${TOTAL_IPV6:-0}"
-    
-elif [ $STATUS -eq 124 ]; then
-    echo "⏰ Timeout: MikroTik não respondeu em ${TIMEOUT} segundos."
-    print_warning "⚠️ Sincronização IPv6 com timeout - continuando instalação"
-    echo "   🔄 O cron tentará novamente a cada 1 minuto"
-    echo "   💡 Execute manualmente: /usr/local/bin/sync_ipv6_mikrotik.sh"
-    
-else
-    echo "❌ Sincronização IPv6 falhou em ${MINUTOS}m${SEGUNDOS}s (código: $STATUS)"
-    print_warning "⚠️ Sincronização IPv6 falhou - continuando instalação"
-    echo "   🔄 O cron tentará novamente a cada 1 minuto"
-    echo "   💡 Execute manualmente: /usr/local/bin/sync_ipv6_mikrotik.sh"
-    echo ""
-    echo "   📋 Possíveis causas:"
-    echo "      - MikroTik não está acessível (IP: ${MIKROTIK_IP} | Porta: ${MIKROTIK_PORT})"
-    echo "      - Credenciais SSH incorretas ou serviço SSH desabilitado em /ip service"
-    echo "      - Firewall bloqueando SSH"
-    echo "      - Comando '/ipv6 dhcp-server binding print' sem bindings ativos"
+    print_warning "  ⚠️ Apenas $TABELAS tabelas encontradas (esperado: 4+)"
 fi
 
-print_info "➡️ Continuando instalação..."
-echo ""
+print_info "Verificando /dev/shm..."
+df -h /dev/shm | tail -1
 
-# ============================================================
-# 15.6.2. MIGRAR DADOS EXISTENTES PARA HISTÓRICO
-# ============================================================
-print_header "15.6.2. MIGRANDO DADOS IPv6 PARA HISTÓRICO"
-
-print_info "Migrando dados existentes da tabela clientes para historico_ipv6..."
-
-cd /tmp && sudo -u postgres psql -d cgnat_logs << 'SQL'
-INSERT INTO historico_ipv6 (login, ipv6_prefix, ipv6_address, data_inicio, ativo)
-SELECT 
-    c.login, 
-    c.ipv6_prefix, 
-    c.ipv6_address,
-    COALESCE(c.ipv6_atualizado, NOW()) as data_inicio,
-    true as ativo
-FROM clientes c 
-WHERE c.ipv6_prefix IS NOT NULL
-AND NOT EXISTS (
-    SELECT 1 FROM historico_ipv6 h 
-    WHERE h.login = c.login 
-    AND h.ipv6_prefix = c.ipv6_prefix
-);
-SQL
-
-TOTAL_HISTORICO=$(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM historico_ipv6;" 2>/dev/null | xargs)
-print_info "Total de registros no histórico IPv6: ${TOTAL_HISTORICO:-0}"
-print_success "Migração de histórico IPv6 concluída"
-
-# ============================================================
-# 16. AJUSTANDO PERMISSÕES FINAIS
-# ============================================================
-print_header "16. AJUSTANDO PERMISSÕES FINAIS"
-
-chown -R www-data:www-data /var/www/html/cgnat/ 2>/dev/null || true
-chmod -R 755 /var/www/html/cgnat/ 2>/dev/null || true
-chmod 644 /var/www/html/cgnat/*.php 2>/dev/null || true
-chmod 755 /var/log/cgnat
-
-cd /tmp && sudo -u postgres psql -d cgnat_logs << 'SQL' 2>/dev/null || true
-GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO cgnat_admin, cgnat_parser;
-GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO cgnat_admin, cgnat_parser;
-SELECT '✅ Permissões IPv6 aplicadas' as status;
-SQL
-
-# Iniciar serviços ativos da versão IPv6
-systemctl restart postgresql@15-main 2>/dev/null || true
-systemctl restart apache2 2>/dev/null || true
-systemctl restart cron 2>/dev/null || true
-
-print_success "Permissões ajustadas e serviços iniciados"
-
-# ============================================================
-# 17. REDIRECIONAR RAIZ
-# ============================================================
-print_header "17. CONFIGURANDO REDIRECIONAMENTO"
-
-mv /var/www/html/index.html /var/www/html/index2.html 2>/dev/null || true
-
-cat > /var/www/html/index.php << 'EOF'
-<?php
-header('Location: /cgnat/login.php');
-exit;
-?>
-EOF
-
-chown www-data:www-data /var/www/html/index.php
-chmod 644 /var/www/html/index.php
-
-print_success "Redirecionamento configurado"
-
-# ============================================================
-# 18. RESULTADO FINAL
-# ============================================================
-print_header "✅ INSTALAÇÃO CONCLUÍDA!"
-
-IP=$(hostname -I | awk '{print $1}')
-
-echo "============================================================"
-echo "  📋 INFORMAÇÕES DO SISTEMA (VERSÃO 100% IPv6)"
-echo "============================================================"
-echo ""
-echo "🌐 URL de acesso: http://$IP/"
-echo ""
-echo "🔐 CREDENCIAIS INICIAIS DE ACESSO:"
-echo "   Usuário: admin"
-echo "   Senha: 1234"
-echo ""
-echo "📁 DIRETÓRIOS IMPORTANTES:"
-echo "   Banco de dados: /var/lib/postgresql/15/main/"
-echo "   Logs: /var/log/cgnat/"
-echo "   Backups: /backup/cgnat/"
-echo "   Arquivos web: /var/www/html/cgnat/"
-echo ""
-echo "🔧 SERVIÇOS:"
-echo "   PostgreSQL: systemctl status postgresql@15-main"
-echo "   Apache: systemctl status apache2"
-echo "   Cron (Sync IPv6): systemctl status cron"
-echo ""
-echo "✅ RECURSOS ATIVOS:"
-echo "   ✅ Coleta direta de prefixos IPv6 (/56) via SSH no Mikrotik v7"
-echo "   ✅ Sincronização automática a cada 1 minuto"
-echo "   ✅ Sincronização de clientes MK-AUTH via SSH"
-echo "   ✅ Histórico IPv6 completo para atendimento à LGPD"
-echo "   ✅ Baixíssimo consumo de disco (sem Syslog de sessões)"
-echo ""
-echo "📊 PRÓXIMOS PASSOS:"
-echo "   1. Acesse a interface web: http://$IP/"
-echo "   2. Teste a sincronização MK-AUTH: /usr/local/bin/sync_mkauth.sh"
-echo "   3. Teste a sincronização IPv6: /usr/local/bin/ssync_ipv6_mikrotik.sh"
-echo "   4. Dashboard em tempo real: monitor_cgnat.sh"
-echo "   5. Verificar alertas Telegram: /usr/local/bin/check_space.sh --test"
 echo ""
 echo "============================================================"
-print_success "Sistema IPv6 LGPD instalado com sucesso!"
+echo -e "${GREEN}✅ INSTALAÇÃO CONCLUÍDA COM SUCESSO!${NC}"
 echo "============================================================"
 echo ""
-echo "📍 João Pessoa - PB"
-echo "📅 $(date)"
+echo "📌 PRÓXIMOS PASSOS:"
+echo ""
+echo "  1. Acesse a interface web:"
+echo "     http://$(hostname -I | awk '{print $1}')/cgnat/login.php"
+echo ""
+echo "  2. Credenciais padrão (senha inicial: 1234):"
+echo "     - admin     (Administrador)"
+echo "     - juridico  (Departamento Jurídico)"
+echo "     - operador  (Operador)"
+echo ""
+echo "  3. Configure o Mikrotik para sincronização IPv6 via SSH:"
+echo "     IP: 10.0.100.5  |  Usuário: lgpd  |  Porta: 56022"
+echo "     (o script /usr/local/bin/sync_ipv6_mikrotik.sh usa essas credenciais)"
+echo ""
+echo "  4. Scripts úteis instalados em /usr/local/bin/:"
+echo "     - backup_cgnat.sh          (backup diário)"
+echo "     - monitor_disco.sh         (monitoramento)"
+echo "     - sync_mkauth.sh           (sync MK-AUTH)"
+echo "     - sync_ipv6_mikrotik.sh    (sync IPv6 Mikrotik)"
+echo "     - recuperar_postgres.sh    (recuperação manual)"
+echo "     - reiniciar_tudo.sh        (reinício de serviços)"
+echo ""
+echo "  5. Logs em /var/log/cgnat/"
+echo "  6. Credenciais do banco em /etc/cgnat/db.env (chmod 600)"
+echo ""
+if [ "$SERVICOS_OK" = false ]; then
+    print_warning "⚠️ Alguns serviços não estão ativos - verifique manualmente!"
+fi
 echo "============================================================"
-
-echo ""
-echo "⏳ Aguarde 5 segundos para configurar o monitoramento..."
-sleep 5
-
-# ============================================================
-# 19. CONFIGURAR INICIALIZAÇÃO AUTOMÁTICA DO MONITOR
-# ============================================================
-print_header "19. CONFIGURANDO INICIALIZAÇÃO AUTOMÁTICA DO MONITOR"
-
-if [ ! -f /root/.bashrc ]; then
-    touch /root/.bashrc
-fi
-
-if ! grep -q "INICIAR MONITORAMENTO" /root/.bashrc; then
-    cat >> /root/.bashrc << 'EOF'
-
-# ============================================================
-# INICIAR MONITORAMENTO AUTOMATICAMENTE
-# ============================================================
-if [ -f /usr/local/bin/monitor_cgnat.sh ] && [ -t 0 ]; then
-    echo "🚀 Iniciando monitor IPv6..."
-    /usr/local/bin/monitor_cgnat.sh
-fi
-EOF
-    print_success "✅ Monitor configurado para iniciar automaticamente no SSH!"
-fi
-
-# ============================================================
-# 19.1. CONFIGURAR MONITOR NO CONSOLE (LOGIN AUTOMÁTICO)
-# ============================================================
-print_header "19.1. CONFIGURANDO MONITOR NO CONSOLE FÍSICO"
-
-if ! id "monitor" &>/dev/null; then
-    useradd -m -s /bin/bash monitor
-    passwd -d monitor
-    print_success "Usuário 'monitor' criado"
-fi
-
-usermod -aG sudo monitor
-
-cat > /etc/sudoers.d/monitor << 'EOF'
-monitor ALL=(ALL) NOPASSWD: ALL
-EOF
-
-chmod 440 /etc/sudoers.d/monitor
-
-cat > /home/monitor/.bashrc << 'EOF'
-if [ -f /usr/local/bin/monitor_cgnat.sh ]; then
-    clear
-    echo "⏳ Aguardando serviços iniciarem (5 segundos)..."
-    sleep 5
-    /usr/local/bin/monitor_cgnat.sh
-fi
-EOF
-
-chown monitor:monitor /home/monitor/.bashrc
-
-mkdir -p /etc/systemd/system/getty@tty1.service.d/
-cat > /etc/systemd/system/getty@tty1.service.d/override.conf << 'EOF'
-[Service]
-ExecStart=
-ExecStart=-/sbin/agetty --autologin monitor --noclear %I $TERM
-Type=idle
-EOF
-
-systemctl restart getty@tty1.service
-
-print_success "✅ Monitor configurado no console físico!"
-
-print_header "INICIANDO MONITORAMENTO"
-
-CONTADOR=10
-while [ $CONTADOR -gt 0 ]; do
-    echo -ne "\r   Aguardando ${CONTADOR} segundos... (Ctrl+C para cancelar) "
-    sleep 1
-    CONTADOR=$((CONTADOR - 1))
-done
-
-echo ""
-# Executar o monitor
-/usr/local/bin/monitor_cgnat.sh
-
-# ============================================================
-# FIM DO SCRIPT
-# ============================================================
+echo "📡 WEBLINE TELECOM - LGPD IPv6 v1.0"
+echo "============================================================"
