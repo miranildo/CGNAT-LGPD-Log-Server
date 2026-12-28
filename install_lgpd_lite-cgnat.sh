@@ -628,6 +628,7 @@ DB_USER="${DB_USER:-cgnat_sync}"
 DB_PASS="${DB_PASS_SYNC}"
 
 TMP_FILE="/tmp/mikrotik_ipv6_leases_$$.txt"
+PPP_FILE="/tmp/mikrotik_ppp_active_$$.txt"
 PARSED_FILE="/tmp/mikrotik_ipv6_parsed_$$.csv"
 LOG_FILE="/var/log/cgnat/sync_ipv6.log"
 
@@ -636,7 +637,7 @@ log() {
 }
 
 log "========================================"
-log "Iniciando sincronização IPv6 do Mikrotik (${MIKROTIK_IP}:${MIKROTIK_PORT})..."
+log "Iniciando sincronização IPv6 + IPv4 do Mikrotik (${MIKROTIK_IP}:${MIKROTIK_PORT})..."
 
 sshpass -p "${MIKROTIK_PASS}" ssh \
     -o StrictHostKeyChecking=no \
@@ -657,7 +658,32 @@ if [ ! -s "$TMP_FILE" ]; then
     exit 0
 fi
 
+# Coletar sessões PPPoE ativas para capturar o IPv4 real (inclusive de secrets locais)
+sshpass -p "${MIKROTIK_PASS}" ssh \
+    -o StrictHostKeyChecking=no \
+    -o UserKnownHostsFile=/dev/null \
+    -o LogLevel=ERROR \
+    -o ConnectTimeout=10 \
+    -p "${MIKROTIK_PORT}" \
+    "${MIKROTIK_USER}@${MIKROTIK_IP}" \
+    "/ppp active print terse without-paging" > "$PPP_FILE" 2>/dev/null || true
+
 awk '
+FILENAME == ARGV[1] {
+    user = ""; ip4 = "";
+    if (match($0, /name=[^ ]+/)) {
+        user = substr($0, RSTART + 5, RLENGTH - 5);
+    }
+    if (match($0, /address=[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/)) {
+        ip4 = substr($0, RSTART + 8, RLENGTH - 8);
+    }
+    gsub(/\r/, "", user);
+    gsub(/\r/, "", ip4);
+    if (user != "" && ip4 != "") {
+        ppp_ip[user] = ip4;
+    }
+    next;
+}
 {
     ipv6 = ""; login = "";
     if (match($0, /address=[^ ]+/)) {
@@ -671,14 +697,15 @@ awk '
     gsub(/\r/, "", ipv6);
     gsub(/\r/, "", login);
     if (ipv6 != "" && login != "") {
-        print login "," ipv6 "," ipv6;
+        ip4 = (login in ppp_ip) ? ppp_ip[login] : "0.0.0.0";
+        print login "," ipv6 "," ipv6 "," ip4;
     }
 }
-' "$TMP_FILE" > "$PARSED_FILE" 2>> "$LOG_FILE"
+' "$PPP_FILE" "$TMP_FILE" > "$PARSED_FILE" 2>> "$LOG_FILE"
 
 if [ ! -s "$PARSED_FILE" ]; then
     log "⚠️ Parse não retornou registros válidos"
-    rm -f "$TMP_FILE" "$PARSED_FILE"
+    rm -f "$TMP_FILE" "$PPP_FILE" "$PARSED_FILE"
     exit 0
 fi
 
@@ -691,10 +718,11 @@ BEGIN;
 CREATE TEMP TABLE temp_leases (
     login text,
     ipv6_prefix text,
-    ipv6_address text
+    ipv6_address text,
+    ip_privado text
 );
 
-COPY temp_leases (login, ipv6_prefix, ipv6_address)
+COPY temp_leases (login, ipv6_prefix, ipv6_address, ip_privado)
 FROM '${PARSED_FILE}'
 DELIMITER ','
 CSV;
@@ -707,7 +735,7 @@ SET data_fim = NOW(),
 WHERE h.ativo = true
 AND NOT EXISTS (
     SELECT 1 FROM temp_leases t
-    WHERE t.login = h.login AND UPPER(t.ipv6_prefix) = UPPER(h.ipv6_prefix)
+    WHERE t.login = h.login AND t.ipv6_prefix::cidr = h.ipv6_prefix::cidr
 );
 
 -- 2. Abrir novo registro para prefixos recém-alocados
@@ -722,24 +750,26 @@ FROM temp_leases t
 WHERE NOT EXISTS (
     SELECT 1 FROM historico_ipv6 h
     WHERE h.login = t.login
-    AND UPPER(h.ipv6_prefix) = UPPER(t.ipv6_prefix)
+    AND h.ipv6_prefix::cidr = t.ipv6_prefix::cidr
     AND h.ativo = true
 );
 
--- 3. Atualizar timestamp e tabela clientes
+-- 3. Atualizar timestamp e tabela clientes (com IPv4 do /ppp active)
 UPDATE historico_ipv6 SET atualizado_em = NOW() WHERE ativo = true;
 
 UPDATE clientes c
 SET ipv6_prefix = t.ipv6_prefix,
     ipv6_address = t.ipv6_address,
-    ipv6_atualizado = NOW()
+    ipv6_atualizado = NOW(),
+    ip_privado = CASE WHEN t.ip_privado <> '0.0.0.0' THEN t.ip_privado::inet ELSE c.ip_privado END
 FROM temp_leases t
 WHERE c.login = t.login;
 
-INSERT INTO clientes (login, ip_privado, ipv6_prefix, ipv6_address, ipv6_atualizado, ativo)
+INSERT INTO clientes (login, nome, ip_privado, ipv6_prefix, ipv6_address, ipv6_atualizado, ativo)
 SELECT
     t.login,
-    '0.0.0.0'::inet,
+    t.login,
+    t.ip_privado::inet,
     t.ipv6_prefix,
     t.ipv6_address,
     NOW(),
@@ -750,11 +780,11 @@ WHERE NOT EXISTS (SELECT 1 FROM clientes c WHERE c.login = t.login);
 COMMIT;
 SQL
 
-rm -f "$TMP_FILE" "$PARSED_FILE"
-log "Sincronização IPv6 concluída com sucesso (${LEASES} bindings)."
+rm -f "$TMP_FILE" "$PPP_FILE" "$PARSED_FILE"
+log "Sincronização IPv6 + IPv4 concluída com sucesso (${LEASES} bindings)."
 EOF
-
 chmod +x /usr/local/bin/sync_ipv6_mikrotik.sh
+
 print_success "Script de sincronização IPv6 do Mikrotik criado"
 
 # ============================================================
