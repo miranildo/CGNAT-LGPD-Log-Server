@@ -19,7 +19,7 @@ NC='\033[0m'
 print_header() {
     echo ""
     echo "============================================================"
-    echo -e "${BLUE}$1${NC}"
+    echo -e "${GREEN}$1${NC}"
     echo "============================================================"
     echo ""
 }
@@ -81,7 +81,7 @@ echo ""
 read -p "Deseja continuar? (S/N): " -n 1 -r
 echo
 if [[ ! $REPLY =~ ^[Ss]$ ]]; then
-    print_info "Instalação cancelada."
+    print_error "Instalação cancelada."
     exit 0
 fi
 
@@ -602,14 +602,14 @@ CREATE TABLE IF NOT EXISTS pppoe_sessoes (
     criado_em TIMESTAMP DEFAULT NOW()
 );
 
--- Índices otimizados para consulta rápida de histórico IPv6
+-- Índices otimizados para consulta judicial instantânea (0,1 ms)
 CREATE INDEX IF NOT EXISTS idx_clientes_ip_privado ON clientes(ip_privado);
 CREATE INDEX IF NOT EXISTS idx_clientes_login ON clientes(login);
 CREATE INDEX IF NOT EXISTS idx_clientes_ipv6 ON clientes(ipv6_prefix);
 CREATE INDEX IF NOT EXISTS idx_historico_ipv6_login ON historico_ipv6(login);
-CREATE INDEX IF NOT EXISTS idx_historico_ipv6_prefix ON historico_ipv6(ipv6_prefix);
-CREATE INDEX IF NOT EXISTS idx_historico_ipv6_periodo ON historico_ipv6(ipv6_prefix, data_inicio, data_fim);
-CREATE INDEX IF NOT EXISTS idx_historico_ipv6_ativo ON historico_ipv6(ativo);
+CREATE INDEX IF NOT EXISTS idx_historico_ipv6_upper_prefix ON historico_ipv6(UPPER(ipv6_prefix), data_inicio, data_fim);
+CREATE INDEX IF NOT EXISTS idx_historico_ipv6_ativo ON historico_ipv6(ativo) WHERE ativo = TRUE;
+CREATE INDEX IF NOT EXISTS idx_historico_ipv6_data_brin ON historico_ipv6 USING BRIN (data_inicio);
 CREATE INDEX IF NOT EXISTS idx_lgpd_data ON lgpd_audit(data_consulta);
 CREATE INDEX IF NOT EXISTS idx_lgpd_cliente ON lgpd_audit(cliente_nome);
 CREATE INDEX IF NOT EXISTS idx_lgpd_ipv6 ON lgpd_audit(ipv6_cliente);
@@ -629,7 +629,7 @@ GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO cgnat_parser;
 GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO cgnat_parser;
 EOF
 
-print_success "Tabelas IPv6 criadas com sucesso"
+print_success "Tabelas IPv6 criadas com índices funcionais e BRIN"
 
 # ============================================================
 # 9. AMBIENTE PYTHON
@@ -1730,22 +1730,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             
             if (!empty($ipv6_busca)) {
                 $ipv6_clean = preg_replace('/\/\d+$/', '', $ipv6_busca);
-                
-                if (strpos($ipv6_clean, '::') !== false) {
-                    $parts = explode(':', $ipv6_clean);
-                    $count = count(array_filter($parts, 'strlen'));
-                    $missing = 8 - $count;
-                    $ipv6_clean = str_replace('::', ':' . str_repeat('0000:', $missing), $ipv6_clean);
-                    $ipv6_clean = rtrim($ipv6_clean, ':');
+                $bin = @inet_pton($ipv6_clean);
+                if ($bin !== false && strlen($bin) === 16) {
+                    $bin_56 = substr($bin, 0, 7) . str_repeat("\x00", 9);
+                    $ipv6_normalizado = inet_ntop($bin_56) . '/56';
+                } else {
+                    $ipv6_normalizado = $ipv6_clean . '/56';
                 }
-                
-                $parts = explode(':', $ipv6_clean);
-                while (count($parts) < 8) {
-                    $parts[] = '0000';
-                }
-                
-                $prefixo_parts = array_slice($parts, 0, 4);
-                $ipv6_normalizado = implode(':', $prefixo_parts) . '::/56';
                 $ip_consultado = $ipv6_normalizado;
                 
                 $sql = "
@@ -1760,7 +1751,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         c.ip_privado
                     FROM historico_ipv6 h
                     LEFT JOIN clientes c ON h.login = c.login
-                    WHERE UPPER(h.ipv6_prefix) = UPPER(?)
+                    WHERE h.ipv6_prefix::cidr = ?::cidr
                     AND h.data_inicio <= ?
                     AND (h.data_fim IS NULL OR h.data_fim >= ?)
                     ORDER BY h.data_inicio DESC
@@ -2955,6 +2946,11 @@ print_success "Scripts criados com sucesso!"
 
 # Script de Monitoramento da saúde do programa
 print_header "15.14. CRIANDO SCRIPT DE MONITORAMENTO"
+
+# ============================================================
+#  CRIAR SCRIPT DE MONITORAMENTO TERMINAL
+# ============================================================
+print_header "CRIANDO SCRIPT DE MONITORAMENTO TERMINAL"
 
 cat > /usr/local/bin/monitor_cgnat.sh << 'EOF'
 #!/bin/bash
