@@ -2907,9 +2907,10 @@ log_msg() { echo "\$(date '+%Y-%m-%d %H:%M:%S') - \$1" >> "\$LOG_FILE"; }
 enviar_telegram() {
     local MENSAGEM="\$1"
     local TENTATIVAS=0
+    local TG_HOST="api.telegram.org"
     if [ "\$TELEGRAM_ENVIO" = "SIM" ]; then
         while [ \$TENTATIVAS -lt \$MAX_TENTATIVAS ]; do
-            if curl -s -X POST "https://telegram.org{TELEGRAM_TOKEN}/sendMessage" \
+            if curl -s -X POST "https://\${TG_HOST}/bot\${TELEGRAM_TOKEN}/sendMessage" \\
                 -d chat_id="\${TELEGRAM_CHAT_ID}" -d text="\${MENSAGEM}" -d parse_mode="HTML" >/dev/null 2>&1; then
                 log_msg "✅ Mensagem enviada ao Telegram"
                 return 0
