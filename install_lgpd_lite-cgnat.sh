@@ -81,7 +81,7 @@ echo ""
 read -p "Deseja continuar? (S/N): " -n 1 -r
 echo
 if [[ ! $REPLY =~ ^[Ss]$ ]]; then
-    print_info "Instalação cancelada."
+    print_error "Instalação cancelada."
     exit 0
 fi
 
