@@ -565,12 +565,14 @@ CREATE INDEX IF NOT EXISTS idx_clientes_login ON clientes(login);
 CREATE INDEX IF NOT EXISTS idx_clientes_ipv6 ON clientes(ipv6_prefix);
 CREATE INDEX IF NOT EXISTS idx_historico_ipv6_login ON historico_ipv6(login);
 CREATE INDEX IF NOT EXISTS idx_historico_ipv6_prefix ON historico_ipv6(ipv6_prefix);
-CREATE INDEX IF NOT EXISTS idx_historico_ipv6_periodo ON historico_ipv6(ipv6_prefix, data_inicio, data_fim);
-CREATE INDEX IF NOT EXISTS idx_historico_ipv6_ativo ON historico_ipv6(ativo);
+CREATE INDEX IF NOT EXISTS idx_historico_ipv6_upper_prefix ON historico_ipv6(UPPER(ipv6_prefix), data_inicio, data_fim);
+CREATE INDEX IF NOT EXISTS idx_historico_ipv6_ativo ON historico_ipv6(ativo) WHERE ativo = TRUE;
+CREATE INDEX IF NOT EXISTS idx_historico_ipv6_data_brin ON historico_ipv6 USING BRIN (data_inicio);
 CREATE INDEX IF NOT EXISTS idx_lgpd_data ON lgpd_audit(data_consulta);
 CREATE INDEX IF NOT EXISTS idx_lgpd_cliente ON lgpd_audit(cliente_nome);
 CREATE INDEX IF NOT EXISTS idx_lgpd_ipv6 ON lgpd_audit(ipv6_cliente);
 CREATE INDEX IF NOT EXISTS idx_usuarios_usuario ON usuarios(usuario);
+
 
 INSERT INTO usuarios (usuario, senha_hash, nome_completo, perfil) VALUES
 ('admin', '$2y$12$flF1WGlmAgbIV6ggRGssTu/Ibxgc/UFOV8J8OIpiB8TONZzuykXBO', 'Administrador', 'admin'),
@@ -601,44 +603,32 @@ deactivate
 print_success "Ambiente Python configurado"
 
 # ============================================================
-# BLOCO 13 — SINCRONIZAÇÃO IPv6 DO MIKROTIK (RouterOS v7)
+# BLOCO 13 — SINCRONIZAÇÃO IPv6 DO MIKROTIK (RouterOS v6 e v7)
 # ============================================================
 print_header "13. CONFIGURANDO SINCRONIZAÇÃO IPv6 DO MIKROTIK"
 
+cat >> /etc/cgnat/db.env << EOF
+MIKROTIK_IP='${MIKROTIK_IP}'
+MIKROTIK_USER='${MIKROTIK_USER}'
+MIKROTIK_PASS='${MIKROTIK_PASS}'
+MIKROTIK_PORT='${MIKROTIK_PORT}'
+EOF
+
 cat > /usr/local/bin/sync_ipv6_mikrotik.sh << 'EOF'
 #!/bin/bash
-# ============================================================
-# SINCRONIZAÇÃO IPv6 DO MIKROTIK (RouterOS v7)
-# ============================================================
-# Conecta via SSH ao Mikrotik, lista bindings DHCPv6
-# e atualiza as tabelas historico_ipv6 e clientes.
-#
-# Lógica:
-#   - Para cada binding IPv6 ativo no Mikrotik:
-#       * Se o prefixo já existe em historico_ipv6 (ativo=true) -> atualiza
-#       * Se o prefixo é novo -> INSERT com data_inicio = NOW()
-#       * Se um prefixo estava ativo mas sumiu do Mikrotik -> fecha
-#         (data_fim = NOW(), ativo = false)
-#   - Atualiza clientes.ipv6_prefix / ipv6_atualizado
-# ============================================================
-
 set -e
 
 if [ -f /etc/cgnat/db.env ]; then
     source /etc/cgnat/db.env
 fi
 
-MIKROTIK_IP="10.0.100.5"
-MIKROTIK_USER="lgpd"
-MIKROTIK_PASS="****2027"
-MIKROTIK_PORT="56022"
-
 DB_HOST="${DB_HOST:-localhost}"
 DB_NAME="${DB_NAME:-cgnat_logs}"
 DB_USER="${DB_USER:-cgnat_sync}"
 DB_PASS="${DB_PASS_SYNC}"
 
-TMP_FILE="/tmp/mikrotik_ipv6_leases_$$.csv"
+TMP_FILE="/tmp/mikrotik_ipv6_leases_$$.txt"
+PARSED_FILE="/tmp/mikrotik_ipv6_parsed_$$.csv"
 LOG_FILE="/var/log/cgnat/sync_ipv6.log"
 
 log() {
@@ -646,63 +636,56 @@ log() {
 }
 
 log "========================================"
-log "Iniciando sincronização IPv6 do Mikrotik..."
+log "Iniciando sincronização IPv6 do Mikrotik (${MIKROTIK_IP}:${MIKROTIK_PORT})..."
 
-SSH_CMD="sshpass -p '${MIKROTIK_PASS}' ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -p ${MIKROTIK_PORT} ${MIKROTIK_USER}@${MIKROTIK_IP}"
-
-ROUTEROS_CMD='
-ipv6 dhcp-server binding print detail where status=bound
-'
-
-eval "${SSH_CMD}" "\"${ROUTEROS_CMD}\"" > "$TMP_FILE" 2>> "$LOG_FILE" || {
+sshpass -p "${MIKROTIK_PASS}" ssh \
+    -o StrictHostKeyChecking=no \
+    -o UserKnownHostsFile=/dev/null \
+    -o LogLevel=ERROR \
+    -o ConnectTimeout=10 \
+    -p "${MIKROTIK_PORT}" \
+    "${MIKROTIK_USER}@${MIKROTIK_IP}" \
+    "/ipv6 dhcp-server binding print detail terse without-paging where status=bound" > "$TMP_FILE" 2>> "$LOG_FILE" || {
     log "❌ Falha ao conectar no Mikrotik (${MIKROTIK_IP}:${MIKROTIK_PORT})"
     rm -f "$TMP_FILE"
     exit 1
 }
 
 if [ ! -s "$TMP_FILE" ]; then
-    log "⚠️ Nenhum binding IPv6 retornado pelo Mikrotik"
+    log "⚠️ Nenhum binding IPv6 ativo retornado pelo Mikrotik"
     rm -f "$TMP_FILE"
     exit 0
 fi
 
-PARSE_OK=0
 awk '
-/^[[:space:]]*[0-9]+[[:space:]]+D/ { ipv6 = ""; login = "" }
-/address=/ {
-    line = $0
-    sub(/.*address=/, "", line)
-    sub(/[[:space:]].*/, "", line)
-    sub(/\/.*$/, "", line)
-    if (line != "") ipv6 = line
-}
-/server=<([^>]+)>/ {
-    line = $0
-    sub(/.*server=</, "", line)
-    sub(/>.*/, "", line)
-    if (line != "") login = line
-}
-/status=bound/ {
+{
+    ipv6 = ""; login = "";
+    if (match($0, /address=[^ ]+/)) {
+        ipv6 = substr($0, RSTART + 8, RLENGTH - 8);
+    }
+    if (match($0, /server=<pppoe-[^>]+>/)) {
+        login = substr($0, RSTART + 14, RLENGTH - 15);
+    } else if (match($0, /server=<[^>]+>/)) {
+        login = substr($0, RSTART + 8, RLENGTH - 9);
+    }
+    gsub(/\r/, "", ipv6);
+    gsub(/\r/, "", login);
     if (ipv6 != "" && login != "") {
-        print login "," ipv6 "," ipv6
-        ipv6 = ""
-        login = ""
+        print login "," ipv6 "," ipv6;
     }
 }
-' "$TMP_FILE" > "${TMP_FILE}.parsed" 2>> "$LOG_FILE" || PARSE_OK=1
+' "$TMP_FILE" > "$PARSED_FILE" 2>> "$LOG_FILE"
 
-if [ "$PARSE_OK" -ne 0 ] || [ ! -s "${TMP_FILE}.parsed" ]; then
+if [ ! -s "$PARSED_FILE" ]; then
     log "⚠️ Parse não retornou registros válidos"
-    rm -f "$TMP_FILE" "${TMP_FILE}.parsed"
+    rm -f "$TMP_FILE" "$PARSED_FILE"
     exit 0
 fi
 
-LEASES=$(wc -l < "${TMP_FILE}.parsed")
+LEASES=$(wc -l < "$PARSED_FILE")
 log "Bindings IPv6 extraídos: ${LEASES}"
 
-export PGPASSWORD="$DB_PASS"
-
-sudo -u postgres psql -d "$DB_NAME" << SQL 2>> "$LOG_FILE"
+cd /tmp && sudo -u postgres psql -d "$DB_NAME" -q << SQL 2>> "$LOG_FILE"
 BEGIN;
 
 CREATE TEMP TABLE temp_leases (
@@ -712,21 +695,22 @@ CREATE TEMP TABLE temp_leases (
 );
 
 COPY temp_leases (login, ipv6_prefix, ipv6_address)
-FROM '${TMP_FILE}.parsed'
+FROM '${PARSED_FILE}'
 DELIMITER ','
 CSV;
 
+-- 1. Encerrar registros de quem desconectou ou mudou de prefixo
 UPDATE historico_ipv6 h
 SET data_fim = NOW(),
     ativo = false,
     atualizado_em = NOW()
 WHERE h.ativo = true
-AND h.login IN (SELECT login FROM temp_leases)
 AND NOT EXISTS (
     SELECT 1 FROM temp_leases t
-    WHERE t.login = h.login AND t.ipv6_prefix = h.ipv6_prefix
+    WHERE t.login = h.login AND UPPER(t.ipv6_prefix) = UPPER(h.ipv6_prefix)
 );
 
+-- 2. Abrir novo registro para prefixos recém-alocados
 INSERT INTO historico_ipv6 (login, ipv6_prefix, ipv6_address, data_inicio, ativo)
 SELECT
     t.login,
@@ -738,9 +722,12 @@ FROM temp_leases t
 WHERE NOT EXISTS (
     SELECT 1 FROM historico_ipv6 h
     WHERE h.login = t.login
-    AND h.ipv6_prefix = t.ipv6_prefix
+    AND UPPER(h.ipv6_prefix) = UPPER(t.ipv6_prefix)
     AND h.ativo = true
 );
+
+-- 3. Atualizar timestamp e tabela clientes
+UPDATE historico_ipv6 SET atualizado_em = NOW() WHERE ativo = true;
 
 UPDATE clientes c
 SET ipv6_prefix = t.ipv6_prefix,
@@ -761,17 +748,10 @@ FROM temp_leases t
 WHERE NOT EXISTS (SELECT 1 FROM clientes c WHERE c.login = t.login);
 
 COMMIT;
-
-SELECT 'Leases ativos: ' || COUNT(*) FILTER (WHERE ativo = true) as ativos,
-       'Leases encerrados: ' || COUNT(*) FILTER (WHERE ativo = false) as encerrados
-FROM historico_ipv6;
 SQL
 
-unset PGPASSWORD
-
-rm -f "$TMP_FILE" "${TMP_FILE}.parsed"
-
-log "Sincronização IPv6 concluída."
+rm -f "$TMP_FILE" "$PARSED_FILE"
+log "Sincronização IPv6 concluída com sucesso (${LEASES} bindings)."
 EOF
 
 chmod +x /usr/local/bin/sync_ipv6_mikrotik.sh
@@ -1130,7 +1110,7 @@ $perfil = $_SESSION['perfil'] ?? 'operador';
 }
 </style>
 <div class="navbar-cgnat">
-    <a href="index.php" class="logo">📡 WEBLINE TELECOM - LGPD IPv6 MIKROTIK SERVER</a>
+    <a href="index.php" class="logo">📡 WEBLINE - LGPD IPv6 MIKROTIK SERVER</a>
     <div class="nav-links">
         <span class="user-info">👤 <?php echo htmlspecialchars($usuario_nome); ?></span>
         <a href="index.php" class="<?php echo $current_page == 'index.php' ? 'active' : ''; ?>">🏠 Início</a>
@@ -1738,7 +1718,6 @@ include 'menu.php';
                                 <td style="white-space:nowrap;"><?php echo date('d/m/Y H:i', strtotime($row['data_consulta'])); ?></td>
                                 <td><?php echo htmlspecialchars($row['usuario']); ?></td>
                                 <td><strong><?php echo htmlspecialchars($row['ip_consultado'] ?? '-'); ?></strong></td>
-                                <td><?php echo htmlspecialchars($row['porta_consultada'] ?? '-'); ?></td>
                                 <td>
                                     <?php if (!empty($row['cliente_nome'])): ?>
                                         <span class="badge-info"><?php echo htmlspecialchars($row['cliente_nome']); ?></span>
@@ -1767,7 +1746,7 @@ include 'menu.php';
                             </tr>
                             <?php endforeach; ?>
                         <?php else: ?>
-                            <tr><td colspan="8" style="text-align:center;color:#999;padding:20px;">Nenhuma consulta realizada</td></tr>
+                            <tr><td colspan="7" style="text-align:center;color:#999;padding:20px;">Nenhuma consulta realizada</td></tr>
                         <?php endif; ?>
                     </tbody>
                 </table>
@@ -2476,7 +2455,7 @@ a2enmod rewrite headers 2>/dev/null || true
 cat > /etc/apache2/sites-available/cgnat.conf << 'EOF'
 <VirtualHost *:80>
     ServerName cgnat.local
-    DocumentRoot /var/www/html/cgnat
+    DocumentRoot /var/www/html
 
     <Directory /var/www/html/cgnat>
         Options -Indexes +FollowSymLinks
@@ -2492,6 +2471,18 @@ cat > /etc/apache2/sites-available/cgnat.conf << 'EOF'
     CustomLog ${APACHE_LOG_DIR}/cgnat_access.log combined
 </VirtualHost>
 EOF
+
+mv /var/www/html/index.html /var/www/html/index2.html 2>/dev/null || true
+
+cat > /var/www/html/index.php << 'EOF'
+<?php
+header('Location: /cgnat/login.php');
+exit;
+?>
+EOF
+
+chown -R www-data:www-data /var/www/html/
+chmod 644 /var/www/html/index.php
 
 a2dissite 000-default.conf 2>/dev/null || true
 a2ensite cgnat.conf 2>/dev/null || true
@@ -2520,6 +2511,8 @@ cat > /tmp/crontab_cgnat << 'EOF'
 */2 * * * * /usr/local/bin/sync_mkauth.sh >> /var/log/cgnat/sync_mkauth.log 2>&1
 0 2 * * * /usr/local/bin/backup_cgnat.sh >> /var/log/cgnat/backup.log 2>&1
 0 8 * * * /usr/local/bin/monitor_disco.sh >> /var/log/cgnat/disco.log 2>&1
+0 */6 * * * /usr/local/bin/check_space.sh
+0 8 * * * /usr/local/bin/check_space.sh --resumo
 EOF
 
 crontab /tmp/crontab_cgnat 2>/dev/null || true
@@ -2830,10 +2823,168 @@ EOF
 chmod +x /usr/local/bin/reiniciar_tudo.sh
 print_success "Script de reinício criado"
 
+# 17.6 Script de monitoramento em tempo real no terminal
+print_header "17.6. CRIANDO SCRIPT DE MONITORAMENTO TERMINAL"
+
+cat > /usr/local/bin/monitor_cgnat.sh << 'EOF'
+#!/bin/bash
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+CYAN='\033[0;36m'
+MAGENTA='\033[0;35m'
+NC='\033[0m'
+BOLD='\033[1m'
+
+show_dashboard() {
+    clear
+    echo "==============================================================================="
+    echo "               🌐 DASHBOARD IPv6 MIKROTIK - $(date '+%d/%m/%Y %H:%M:%S')"
+    echo "==============================================================================="
+    echo ""
+
+    echo -e "${CYAN}🔹 SERVIÇOS:${NC}"
+    for svc in postgresql@15-main apache2 cron; do
+        if systemctl is-active --quiet "$svc" 2>/dev/null; then
+            echo -e "  ${GREEN}✅${NC} $svc: rodando"
+        else
+            echo -e "  ${RED}❌${NC} $svc: PARADO!"
+        fi
+    done
+    echo ""
+
+    echo -e "${CYAN}🔹 HISTÓRICO IPv6:${NC}"
+    TOTAL_HIST=$(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM historico_ipv6;" 2>/dev/null | xargs)
+    ATIVOS_HIST=$(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM historico_ipv6 WHERE ativo = TRUE;" 2>/dev/null | xargs)
+    ULTIMO_SYNC=$(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT MAX(atualizado_em) FROM historico_ipv6;" 2>/dev/null | xargs)
+    
+    echo -e "  ${MAGENTA}📊${NC} Total de registros: ${BOLD}${TOTAL_HIST:-0}${NC}"
+    echo -e "  ${MAGENTA}🟢${NC} Prefixos ativos agora: ${BOLD}${ATIVOS_HIST:-0}${NC}"
+    [ -n "$ULTIMO_SYNC" ] && echo -e "  ${MAGENTA}🕐${NC} Última atualização MikroTik: ${ULTIMO_SYNC}"
+    echo ""
+
+    echo -e "${CYAN}🔹 ESPAÇO:${NC}"
+    echo -e "  ${MAGENTA}💾${NC} Disco: $(df -Ph / | awk 'NR==2 {print $3 " de " $2 " (" $5 ")"}')"
+    echo -e "  ${MAGENTA}💾${NC} /dev/shm: $(df -Ph /dev/shm | awk 'NR==2 {print $3 " de " $2 " (" $5 ")"}')"
+    DB_SIZE=$(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT pg_size_pretty(pg_database_size('cgnat_logs'));" 2>/dev/null | xargs)
+    echo -e "  ${MAGENTA}🗄️${NC} Banco: ${DB_SIZE:-N/A}"
+    echo ""
+
+    echo -e "${CYAN}🔹 CLIENTES:${NC}"
+    echo -e "  ${MAGENTA}👥${NC} Total: $(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM clientes;" 2>/dev/null | xargs || echo 0)"
+    echo -e "  ${MAGENTA}👥${NC} Ativos: $(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM clientes WHERE ativo = true;" 2>/dev/null | xargs || echo 0)"
+    echo -e "  ${MAGENTA}🌐${NC} Com IPv6: $(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM clientes WHERE ipv6_prefix IS NOT NULL AND ipv6_prefix <> '';" 2>/dev/null | xargs || echo 0)"
+    echo ""
+
+    echo "==============================================================================="
+    echo "  🔄 Atualiza a cada 5 segundos | Ctrl+C para sair"
+    echo "==============================================================================="
+}
+
+while true; do
+    show_dashboard
+    sleep 5
+done
+EOF
+chmod +x /usr/local/bin/monitor_cgnat.sh
+print_success "Script de monitoramento criado"
+
+# 17.7 Script de alerta Telegram e resumo diário
+print_header "17.7. CRIANDO SCRIPT DE ALERTAS TELEGRAM"
+
+cat > /usr/local/bin/check_space.sh << EOF
+#!/bin/bash
+TELEGRAM_TOKEN="${TEL_TOKEN}"
+TELEGRAM_CHAT_ID="${TEL_CHAT_ID}"
+TELEGRAM_ENVIO="${TEL_ENVIO}"
+MAX_TENTATIVAS="${MAX_TENTATIVAS}"
+LIMITE_DISCO=75
+LOG_FILE="/var/log/cgnat/space_alerts.log"
+TEMP_FILE="/tmp/telegram_alert_last.txt"
+
+log_msg() { echo "\$(date '+%Y-%m-%d %H:%M:%S') - \$1" >> "\$LOG_FILE"; }
+
+enviar_telegram() {
+    local MENSAGEM="\$1"
+    local TENTATIVAS=0
+    if [ "\$TELEGRAM_ENVIO" = "SIM" ]; then
+        while [ \$TENTATIVAS -lt \$MAX_TENTATIVAS ]; do
+            if curl -s -X POST "https://telegram.org{TELEGRAM_TOKEN}/sendMessage" \
+                -d chat_id="\${TELEGRAM_CHAT_ID}" -d text="\${MENSAGEM}" -d parse_mode="HTML" >/dev/null 2>&1; then
+                log_msg "✅ Mensagem enviada ao Telegram"
+                return 0
+            fi
+            TENTATIVAS=\$((TENTATIVAS + 1))
+            sleep 2
+        done
+        log_msg "❌ Falha ao enviar mensagem ao Telegram"
+        return 1
+    fi
+}
+
+case "\$1" in
+    --resumo|--resumo-force)
+        HOJE=\$(date +%Y%m%d)
+        if [ "\$1" != "--resumo-force" ] && [ -f "\$TEMP_FILE" ] && [ "\$(cat "\$TEMP_FILE")" = "\$HOJE" ]; then
+            echo "ℹ️ Resumo já enviado hoje. Use --resumo-force para forçar."
+            exit 0
+        fi
+        DISCO_INFO=\$(df -Ph / | awk 'NR==2 {print \$3 " de " \$2 " (" \$5 ")"}')
+        DB_SIZE=\$(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT pg_size_pretty(pg_database_size('cgnat_logs'));" 2>/dev/null | xargs)
+        TOTAL_CLIENTES=\$(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM clientes;" 2>/dev/null | xargs)
+        LOGS_HOJE=\$(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM historico_ipv6 WHERE DATE(data_inicio) = CURRENT_DATE;" 2>/dev/null | xargs)
+        TOTAL_ATIVOS=\$(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM historico_ipv6 WHERE ativo = TRUE;" 2>/dev/null | xargs)
+        MSG="📊 RESUMO DIÁRIO - IPv6 MIKROTIK LGPD
+
+📌 Host: \$(hostname)
+🕐 Data/Hora: \$(date '+%d/%m/%Y %H:%M:%S')
+
+💾 DISCO: \${DISCO_INFO}
+🗄️ BANCO: \${DB_SIZE} | Hoje: \${LOGS_HOJE} | Ativos: \${TOTAL_ATIVOS}
+👥 CLIENTES: \${TOTAL_CLIENTES}
+
+🔗 Dashboard: http://\$(hostname -I | awk '{print \$1}')/cgnat/"
+        enviar_telegram "\$MSG"
+        echo "\$HOJE" > "\$TEMP_FILE"
+        ;;
+    --test)
+        enviar_telegram "🧪 Teste de conexão - IPv6 MikroTik LGPD%0AHost: \$(hostname)%0AData: \$(date)"
+        ;;
+    *)
+        USO_DISCO=\$(df -P / | awk 'NR==2 {print \$5}' | tr -d '%')
+        if [ -n "\$USO_DISCO" ] && [ "\$USO_DISCO" -gt "\$LIMITE_DISCO" ]; then
+            log_msg "⚠️ ALERTA: Disco em \${USO_DISCO}%"
+            enviar_telegram "🚨 ALERTA DE DISCO - IPv6 MIKROTIK%0AHost: \$(hostname)%0AUso: \${USO_DISCO}% (Limite: \${LIMITE_DISCO}%)"
+        else
+            log_msg "✅ Disco: \${USO_DISCO}% (OK)"
+        fi
+        ;;
+esac
+EOF
+chmod +x /usr/local/bin/check_space.sh
+print_success "Script de alertas Telegram criado"
+
 # ============================================================
 # BLOCO 18 — FINALIZAÇÃO E VALIDAÇÃO
 # ============================================================
-print_header "18. FINALIZAÇÃO E VALIDAÇÃO"
+
+print_header "18. SINCRONIZAÇÃO INICIAL E VALIDAÇÃO"
+
+print_info "Executando sincronização inicial com MK-AUTH (${MK_AUTH_IP})..."
+if /usr/local/bin/sync_mkauth.sh; then
+    print_success "  ✅ Sincronização inicial MK-AUTH concluída"
+else
+    print_warning "  ⚠️ Falha na sincronização inicial MK-AUTH (o cron tentará novamente em 2 min)"
+fi
+
+print_info "Executando sincronização inicial IPv6 com MikroTik (${MIKROTIK_IP}:${MIKROTIK_PORT})..."
+if /usr/local/bin/sync_ipv6_mikrotik.sh; then
+    TOTAL_IPV6_INIT=$(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM historico_ipv6 WHERE ativo = TRUE;" 2>/dev/null | xargs)
+    print_success "  ✅ Sincronização inicial IPv6 concluída (${TOTAL_IPV6_INIT:-0} prefixos ativos)"
+else
+    print_warning "  ⚠️ Falha na sincronização inicial MikroTik (o cron tentará novamente em 1 min)"
+fi
+echo ""
 
 print_info "Verificando serviços essenciais..."
 SERVICOS_OK=true
@@ -2879,8 +3030,8 @@ echo "     - admin     (Administrador)"
 echo "     - juridico  (Departamento Jurídico)"
 echo "     - operador  (Operador)"
 echo ""
-echo "  3. Configure o Mikrotik para sincronização IPv6 via SSH:"
-echo "     IP: 192.168.88.1  |  Usuário: admin  |  Porta: 22"
+echo "  3. Configuração aplicada para sincronização IPv6 MikroTik via SSH:"
+echo "     IP: ${MIKROTIK_IP}  |  Usuário: ${MIKROTIK_USER}  |  Porta: ${MIKROTIK_PORT}"
 echo "     (o script /usr/local/bin/sync_ipv6_mikrotik.sh usa essas credenciais)"
 echo ""
 echo "  4. Scripts úteis instalados em /usr/local/bin/:"
