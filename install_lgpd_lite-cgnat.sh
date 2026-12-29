@@ -528,7 +528,7 @@ print_success "Usuários e banco criados"
 # ============================================================
 print_header "8. CRIANDO TABELAS"
 
-sudo -u postgres psql -d cgnat_logs << 'EOF'
+cd /tmp && sudo -u postgres psql -d cgnat_logs << 'EOF'
 CREATE TABLE IF NOT EXISTS cgnat_logs (
     id BIGSERIAL,
     data_hora TIMESTAMP NOT NULL,
@@ -625,13 +625,40 @@ CREATE TABLE IF NOT EXISTS pppoe_sessoes (
     criado_em TIMESTAMP DEFAULT NOW()
 );
 
-CREATE OR REPLACE VIEW vw_cgnat_logs_count AS
-SELECT COUNT(*) as total FROM cgnat_logs;
+-- ============================================================
+-- CONTADOR EM TEMPO REAL SEM VARRER DISCO (TRIGGER POR LOTE)
+-- ============================================================
+CREATE TABLE IF NOT EXISTS cgnat_stats (
+    id INT PRIMARY KEY,
+    total_logs BIGINT NOT NULL
+);
+INSERT INTO cgnat_stats (id, total_logs) VALUES (1, 0) ON CONFLICT (id) DO NOTHING;
 
--- Índices Enxutos (Apenas os compostos necessários para consultas LGPD)
+CREATE OR REPLACE FUNCTION trg_atualiza_total_logs() RETURNS trigger
+SECURITY DEFINER
+AS $$
+BEGIN
+    UPDATE cgnat_stats SET total_logs = total_logs + (SELECT COUNT(*) FROM new_rows) WHERE id = 1;
+    RETURN NULL;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_cgnat_count_insert_all ON cgnat_logs;
+CREATE TRIGGER trg_cgnat_count_insert_all
+AFTER INSERT ON cgnat_logs
+REFERENCING NEW TABLE AS new_rows
+FOR EACH STATEMENT EXECUTE FUNCTION trg_atualiza_total_logs();
+
+CREATE OR REPLACE VIEW vw_cgnat_logs_count AS
+SELECT total_logs AS total FROM cgnat_stats WHERE id = 1;
+
+-- ============================================================
+-- ÍNDICES ENXUTOS (COMPOSTOS LGPD + BRIN PARA DATA_HORA)
+-- ============================================================
 CREATE INDEX IF NOT EXISTS idx_cgnat_ip_porta_data ON cgnat_logs(ip_publico, porta_publica, data_hora);
 CREATE INDEX IF NOT EXISTS idx_cgnat_login_data ON cgnat_logs(login, data_hora);
 CREATE INDEX IF NOT EXISTS idx_cgnat_ip_privado_data ON cgnat_logs(ip_privado, data_hora);
+CREATE INDEX IF NOT EXISTS idx_cgnat_logs_data_brin ON cgnat_logs USING BRIN (data_hora);
 
 CREATE INDEX IF NOT EXISTS idx_clientes_ip_privado ON clientes(ip_privado);
 CREATE INDEX IF NOT EXISTS idx_clientes_login ON clientes(login);
@@ -655,34 +682,24 @@ INSERT INTO usuarios (usuario, senha_hash, nome_completo, perfil) VALUES
 ('operador', '$2y$12$flF1WGlmAgbIV6ggRGssTu/Ibxgc/UFOV8J8OIpiB8TONZzuykXBO', 'Operador', 'operador')
 ON CONFLICT (usuario) DO NOTHING;
 
--- ============================================================
--- PERMISSÕES CORRETAS (COM SELECT + SEQUENCE)
--- ============================================================
+-- Permissões
 GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO cgnat_admin;
 GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO cgnat_admin;
 
--- Parser: INSERT + SELECT
 GRANT INSERT ON cgnat_logs TO cgnat_parser;
 GRANT INSERT ON clientes TO cgnat_parser;
 GRANT INSERT ON pppoe_sessoes TO cgnat_parser;
 GRANT INSERT ON historico_ipv6 TO cgnat_parser;
 
--- CRÍTICO: SELECT para consultar clientes
 GRANT SELECT ON clientes TO cgnat_parser;
 GRANT SELECT ON pppoe_sessoes TO cgnat_parser;
 GRANT SELECT ON historico_ipv6 TO cgnat_parser;
 GRANT SELECT ON vw_cgnat_logs_count TO cgnat_parser;
 
--- ============================================================
--- CORREÇÃO: PERMISSÃO NA SEQUENCE (PARA O ID AUTOMÁTICO)
--- ============================================================
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO cgnat_parser;
-
 GRANT SELECT ON vw_cgnat_logs_count TO cgnat_admin;
 
--- ============================================================
--- CRIAR PARTIÇÕES (HERDAM AUTOMATICAMENTE OS ÍNDICES DA TABELA MÃE)
--- ============================================================
+-- Criar partições mensais + partição DEFAULT de segurança
 DO $$
 DECLARE
     mes_atual DATE;
@@ -709,7 +726,7 @@ CREATE TABLE IF NOT EXISTS cgnat_logs_default PARTITION OF cgnat_logs DEFAULT WI
 GRANT ALL ON ALL TABLES IN SCHEMA public TO cgnat_admin, cgnat_parser;
 EOF
 
-print_success "Tabelas criadas com índices enxutos e fillfactor=100"
+print_success "Tabelas criadas com contador em tempo real, índice BRIN e fillfactor=100"
 
 # ============================================================
 # 9. AMBIENTE PYTHON
@@ -1420,6 +1437,9 @@ $db = getDBConnection();
 $stmt = $db->query("SELECT total FROM vw_cgnat_logs_count");
 $total_logs = $stmt->fetchColumn();
 
+$stmt = $db->query("SELECT COUNT(DISTINCT ipv6_prefix) FROM historico_ipv6 WHERE ativo = TRUE");
+$ipv6_ativos = $stmt->fetchColumn();
+
 $stmt = $db->query("SELECT COUNT(*) FROM clientes");
 $total_clientes = $stmt->fetchColumn();
 
@@ -1483,7 +1503,7 @@ include 'menu.php';
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>CGNAT LGPD - Início</title>
+    <title>CISCO CGNAT LGPD - Início</title>
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
@@ -1597,7 +1617,7 @@ include 'menu.php';
 
         .cards {
             display: grid;
-            grid-template-columns: repeat(4, 1fr);
+            grid-template-columns: repeat(5, 1fr);
             gap: 20px;
             margin-bottom: 30px;
         }
@@ -1732,6 +1752,10 @@ include 'menu.php';
                 <div class="numero" id="total_logs"><?php echo number_format($total_logs); ?></div>
                 <div class="label">📊 Total de Logs CGNAT</div>
             </div>
+            <div class="card card-verde">
+                <div class="numero"><?php echo number_format($ipv6_ativos); ?></div>
+                <div class="label">🌐 Prefixos /56 Ativos</div>
+            </div>
             <div class="card card-amarelo">
                 <div class="numero"><?php echo number_format($total_clientes); ?></div>
                 <div class="label">👥 Clientes Cadastrados</div>
@@ -1807,7 +1831,7 @@ include 'menu.php';
     // Auto-refresh a cada 5 segundos (para outros dados)
     setTimeout(function() {
         location.reload();
-    }, 5000);
+    }, 30000);
     </script>
 </body>
 </html>
@@ -1832,7 +1856,7 @@ $semana = $stmt->fetchColumn();
 $stmt = $db->query("SELECT COUNT(*) FROM lgpd_audit WHERE data_consulta > NOW() - INTERVAL '30 days'");
 $mes = $stmt->fetchColumn();
 
-$stmt = $db->query("SELECT COUNT(*) FROM cgnat_logs");
+$stmt = $db->query("SELECT total FROM vw_cgnat_logs_count");
 $total_logs = $stmt->fetchColumn();
 
 $stmt = $db->query("SELECT COUNT(*) FROM clientes");
@@ -2943,6 +2967,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     if ($id == $_SESSION['user_id']) { $mensagem = "❌ Não pode desativar a si mesmo!"; $mensagem_tipo = 'danger'; }
                     else { $stmt = $db->prepare("UPDATE usuarios SET ativo = false WHERE id = ?"); $stmt->execute([$id]); $mensagem = "✅ Desativado!"; $mensagem_tipo = 'success'; }
                     break;
+                case 'excluir_usuario':
+                    $id = (int)($_POST['id'] ?? 0);
+                    if ($id <= 0 || $id == $_SESSION['user_id']) { $mensagem = "❌ Operação não permitida!"; $mensagem_tipo = 'danger'; }
+                    else {
+                        $sc = $db->prepare("SELECT usuario FROM usuarios WHERE id = ?"); $sc->execute([$id]);
+                        if ($sc->fetchColumn() === 'admin') { $mensagem = "❌ Usuário admin protegido!"; $mensagem_tipo = 'danger'; }
+                        else { $stmt = $db->prepare("DELETE FROM usuarios WHERE id = ?"); $stmt->execute([$id]); $mensagem = "✅ Usuário excluído!"; $mensagem_tipo = 'success'; }
+                    }
+                    break;
                 case 'ativar_usuario':
                     $id = $_POST['id'] ?? 0;
                     $stmt = $db->prepare("UPDATE usuarios SET ativo = true WHERE id = ?"); $stmt->execute([$id]); $mensagem = "✅ Ativado!"; $mensagem_tipo = 'success';
@@ -2956,7 +2989,7 @@ try {
     $stmt = $db->query("SELECT id, usuario, nome_completo, perfil, ativo, ultimo_acesso FROM usuarios ORDER BY id");
     $usuarios = $stmt->fetchAll(PDO::FETCH_ASSOC);
     $stmt = $db->query("SELECT COUNT(*) FROM lgpd_audit"); $total_consultas = $stmt->fetchColumn();
-    $stmt = $db->query("SELECT COUNT(*) FROM cgnat_logs"); $total_logs = $stmt->fetchColumn();
+    $stmt = $db->query("SELECT total FROM vw_cgnat_logs_count"); $total_logs = $stmt->fetchColumn();
     $stmt = $db->query("SELECT COUNT(*) FROM clientes"); $total_clientes = $stmt->fetchColumn();
 } catch (Exception $e) { $mensagem = "❌ Erro: " . $e->getMessage(); $mensagem_tipo = 'danger'; $usuarios = []; $total_consultas = 0; $total_logs = 0; $total_clientes = 0; }
 
@@ -3037,7 +3070,7 @@ include 'menu.php';
                             <form method="POST" style="display:inline;"><input type="hidden" name="acao" value="ativar_usuario"><input type="hidden" name="id" value="<?php echo $user['id']; ?>"><button type="submit" class="btn btn-success btn-sm">Ativar</button></form>
                             <?php endif; ?>
                         <?php else: ?><span style="color:#888;font-size:12px;">Protegido</span><?php endif; ?>
-                        <button class="btn btn-warning btn-sm" onclick="abrirModalAlterarSenha(<?php echo $user['id']; ?>, '<?php echo htmlspecialchars($user['usuario']); ?>')">🔑 Senha</button>
+                        <button class="btn btn-warning btn-sm" onclick="abrirModalAlterarSenha(<?php echo $user['id']; ?>, '<?php echo htmlspecialchars($user['usuario']); ?>')">🔑 Senha</button><?php if (!$is_admin && $user['id'] != $_SESSION['user_id']): ?> <form method="POST" style="display:inline;" onsubmit="return confirm('Excluir usuário permanentemente?');"><input type="hidden" name="acao" value="excluir_usuario"><input type="hidden" name="id" value="<?php echo $user['id']; ?>"><button type="submit" class="btn btn-danger btn-sm">🗑️ Excluir</button></form><?php endif; ?>
                     </td>
                 </tr>
                 <?php endforeach; else: ?>
@@ -3172,13 +3205,14 @@ fi
 print_header "14. CONFIGURANDO CRONJOBS"
 
 cat > /tmp/crontab_cgnat << 'CRON'
+* * * * * /usr/local/bin/verificar_pipe.sh >> /var/log/cgnat/pipe.log 2>&1
 0 2 * * * /usr/local/bin/backup_cgnat.sh >> /var/log/cgnat/backup.log 2>&1
 0 3 1 * * /usr/local/bin/manutencao_cgnat.sh >> /var/log/cgnat/manutencao.log 2>&1
-*/2 * * * * /usr/local/bin/sync_mkauth.sh >> /var/log/cgnat/sync_mkauth.log 2>&1
+*/2 * * * * /usr/bin/flock -n /var/run/sync_mkauth.lock /usr/local/bin/sync_mkauth.sh >> /var/log/cgnat/sync_mkauth.log 2>&1
 25 0 25 * * /usr/local/bin/create_cgnat_partition.sh >> /var/log/cgnat/partition_create.log 2>&1
 0 8 * * * /usr/local/bin/monitor_disco.sh >> /var/log/cgnat/disco.log 2>&1
 */5 * * * * /usr/local/bin/clean_shm.sh >> /var/log/cgnat/shm_clean.log 2>&1
-*/5 * * * * /usr/local/bin/sync_ipv6_cisco.sh >> /var/log/cgnat/sync_ipv6.log 2>&1
+*/5 * * * * /usr/bin/flock -n /var/run/sync_ipv6.lock /usr/local/bin/sync_ipv6_cisco.sh >> /var/log/cgnat/sync_ipv6.log 2>&1
 0 */6 * * * /usr/local/bin/check_space.sh
 0 8 * * * /usr/local/bin/check_space.sh --resumo
 CRON
@@ -3448,20 +3482,18 @@ EOF
 chmod +x /usr/local/bin/sync_mkauth.sh
 print_success "Script de sincronização MK-AUTH criado"
 
-# Script de Sincronização IPv6 Cisco
+# Script de Sincronização IPv6 Cisco (Otimizado em Transação Única)
 print_header "CRIANDO SCRIPT DE SINCRONIZAÇÃO IPv6"
 
 cat > /usr/local/bin/sync_ipv6_cisco.sh << EOF
 #!/bin/bash
-# Script para sincronizar IPv6 do Cisco ASR com a tabela historico_ipv6
-
 echo "\$(date): Iniciando sincronização IPv6 do Cisco..."
-echo "⏳ Aguarde, estamos sincronizando os dados com o Cisco..."
 
 CISCO_IP="${CISCO_IP}"
 CISCO_USER="${CISCO_USER}"
 CISCO_PASS="${CISCO_PASS}"
 TMP_FILE="/tmp/ipv6_binding_\$\$.txt"
+SQL_FILE="/tmp/ipv6_sync_\$\$.sql"
 
 # Coletar dados do Cisco
 sshpass -p "\$CISCO_PASS" ssh \\
@@ -3469,82 +3501,79 @@ sshpass -p "\$CISCO_PASS" ssh \\
     -o HostKeyAlgorithms=+ssh-rsa \\
     -o PubkeyAcceptedAlgorithms=+ssh-rsa \\
     -o StrictHostKeyChecking=no \\
+    -o ConnectTimeout=10 \\
     "\$CISCO_USER@\$CISCO_IP" "show ipv6 dhcp binding | include Username|Prefix:" > "\$TMP_FILE" 2>/dev/null
 
 if [ ! -s "\$TMP_FILE" ]; then
-    echo "❌ ERRO: Não foi possível coletar dados do Cisco"
-    echo "Verifique:"
-    echo "  - O Cisco ASR está acessível em \$CISCO_IP?"
-    echo "  - As credenciais estão corretas?"
-    echo "  - O comando 'show ipv6 dhcp binding' funciona?"
+    echo "❌ ERRO: Não foi possível coletar dados do Cisco em \$CISCO_IP"
     rm -f "\$TMP_FILE"
     exit 1
 fi
 
-echo "📡 Dados coletados, processando..."
+echo "BEGIN;" > "\$SQL_FILE"
+echo "CREATE TEMP TABLE tmp_ipv6_ativos (login VARCHAR(100), ipv6_prefix VARCHAR(50));" >> "\$SQL_FILE"
 
-UPDATED=0
 login=""
-prefix=""
+UPDATED=0
 
 while IFS= read -r line; do
     line=\$(echo "\$line" | sed 's/^[[:space:]]*//;s/[[:space:]]*\$//' | tr -d '\r')
-    
     if echo "\$line" | grep -q "^Username :"; then
-        login=\$(echo "\$line" | sed 's/^Username : //' | tr -d '\r')
-    fi
-    
-    if echo "\$line" | grep -q "^Prefix:"; then
-        prefix=\$(echo "\$line" | sed 's/^Prefix: //' | awk '{print \$1}' | tr -d '\r')
-        
-        if [ ! -z "\$login" ] && [ ! -z "\$prefix" ]; then
-            # INSERIR HISTÓRICO em vez de atualizar
-            sudo -u postgres psql -d cgnat_logs -q << PSQL 2>/dev/null
--- 1. Fechar registros anteriores do mesmo login (se mudou de prefixo)
-UPDATE historico_ipv6 
-SET data_fim = NOW(), 
-    ativo = false,
-    atualizado_em = NOW()
-WHERE login = '\$login' 
-AND ativo = true 
-AND ipv6_prefix != '\$prefix';
-
--- 2. Verificar se já existe um registro ativo com este prefixo
-INSERT INTO historico_ipv6 (login, ipv6_prefix, data_inicio, ativo)
-SELECT '\$login', '\$prefix', NOW(), true
-WHERE NOT EXISTS (
-    SELECT 1 FROM historico_ipv6 
-    WHERE login = '\$login' 
-    AND ipv6_prefix = '\$prefix' 
-    AND ativo = true
-);
-
--- 3. Atualizar a tabela clientes (dados atuais para consulta rápida)
-UPDATE clientes 
-SET ipv6_prefix = '\$prefix',
-    ipv6_atualizado = NOW()
-WHERE login = '\$login';
-PSQL
-            if [ \$? -eq 0 ]; then
-                UPDATED=\$((UPDATED + 1))
-                # ============================================================
-                # LINHA REMOVIDA: NÃO EXIBE MAIS OS CLIENTES
-                # echo "  ✅ $login -> $prefix"
-                # ============================================================
-            fi
+        login=\$(echo "\$line" | sed 's/^Username : //' | tr -d "'\r")
+    elif echo "\$line" | grep -q "^Prefix:" && [ -n "\$login" ]; then
+        prefix=\$(echo "\$line" | sed 's/^Prefix: //' | awk '{print \$1}' | tr -d "'\r")
+        if [ -n "\$prefix" ]; then
+            echo "INSERT INTO tmp_ipv6_ativos VALUES ('\$login', '\$prefix');" >> "\$SQL_FILE"
+            UPDATED=\$((UPDATED + 1))
+            login=""
         fi
     fi
 done < "\$TMP_FILE"
 
-echo "✅ Sincronização IPv6 concluída. Clientes atualizados: \$UPDATED"
-echo "📊 Total de clientes com IPv6:"
-sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(DISTINCT login) FROM historico_ipv6 WHERE ativo = true;" 2>/dev/null | xargs
+cat >> "\$SQL_FILE" << 'SQL_END'
+-- 1. Encerrar registros de quem desconectou ou mudou de prefixo
+UPDATE historico_ipv6 h
+SET data_fim = NOW(),
+    ativo = false,
+    atualizado_em = NOW()
+WHERE h.ativo = true
+AND NOT EXISTS (
+    SELECT 1 FROM tmp_ipv6_ativos t
+    WHERE t.login = h.login AND t.ipv6_prefix::cidr = h.ipv6_prefix::cidr
+);
 
-rm -f "\$TMP_FILE"
+-- 2. Abrir novo registro para prefixos recém-alocados
+INSERT INTO historico_ipv6 (login, ipv6_prefix, data_inicio, ativo, criado_em, atualizado_em)
+SELECT t.login, t.ipv6_prefix, NOW(), true, NOW(), NOW()
+FROM tmp_ipv6_ativos t
+WHERE NOT EXISTS (
+    SELECT 1 FROM historico_ipv6 h
+    WHERE h.login = t.login AND h.ipv6_prefix::cidr = t.ipv6_prefix::cidr AND h.ativo = true
+);
+
+-- 3. Atualizar timestamp e tabela clientes (apenas se o prefixo mudou, evitando dead tuples)
+UPDATE historico_ipv6 SET atualizado_em = NOW() WHERE ativo = true;
+
+UPDATE clientes c
+SET ipv6_prefix = t.ipv6_prefix,
+    ipv6_atualizado = NOW()
+FROM tmp_ipv6_ativos t
+WHERE c.login = t.login
+AND (c.ipv6_prefix IS DISTINCT FROM t.ipv6_prefix);
+
+COMMIT;
+SQL_END
+
+cd /tmp && sudo -u postgres psql -d cgnat_logs -q -f "\$SQL_FILE" >/dev/null 2>&1
+
+echo "✅ Sincronização IPv6 concluída. Bindings processados: \$UPDATED"
+cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(DISTINCT login) FROM historico_ipv6 WHERE ativo = true;" 2>/dev/null | xargs
+
+rm -f "\$TMP_FILE" "\$SQL_FILE"
 EOF
 
 chmod +x /usr/local/bin/sync_ipv6_cisco.sh
-print_success "Script de sincronização IPv6 com histórico criado"
+print_success "Script de sincronização IPv6 otimizado criado"
 
 # ============================================================
 # 15.8. SCRIPT DE RECUPERAÇÃO DO PARSER (MANUAL)
@@ -3964,17 +3993,13 @@ show_dashboard() {
     fi
     echo ""
 
-    # COLETA DE LOGS
+    # COLETA DE LOGS (INSTANTÂNEO SEM VARRER PARTIÇÃO)
     echo -e "${CYAN}🔹 COLETA DE LOGS:${NC}"
-    # TOTAL=$(sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM cgnat_logs;" 2>/dev/null | xargs)
-    # HOJE=$(sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM cgnat_logs WHERE DATE(data_hora) = CURRENT_DATE;" 2>/dev/null | xargs)
-    ULTIMO_5MIN=$(sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM cgnat_logs WHERE data_hora > NOW() - INTERVAL '5 minutes';" 2>/dev/null | xargs)
-    ULTIMO_LOG=$(sudo -u postgres psql -d cgnat_logs -t -c "SELECT MAX(data_hora) FROM cgnat_logs;" 2>/dev/null | xargs)
-    
-    # echo -e "  ${MAGENTA}📊${NC} Total: ${BOLD}${TOTAL:-0}${NC}"
-    # echo -e "  ${MAGENTA}📊${NC} Hoje: ${BOLD}${HOJE:-0}${NC}"
-    echo -e "  ${MAGENTA}📊${NC} Últimos 5 min: ${BOLD}${ULTIMO_5MIN:-0}${NC}"
-    [ ! -z "$ULTIMO_LOG" ] && echo -e "  ${MAGENTA}🕐${NC} Último: ${ULTIMO_LOG}"
+    TOTAL=$(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT total FROM vw_cgnat_logs_count;" 2>/dev/null | xargs)
+    ULTIMO_LOG=$(tail -n 1 /var/log/cgnat/parser.log 2>/dev/null | awk '{print $1 " " $2}')
+
+    echo -e "  ${MAGENTA}📊${NC} Total de logs: ${BOLD}${TOTAL:-0}${NC}"
+    [ -n "$ULTIMO_LOG" ] && echo -e "  ${MAGENTA}🕐${NC} Último: ${ULTIMO_LOG}"
     echo ""
 
     # ESPAÇO
@@ -4276,8 +4301,8 @@ enviar_resumo_diario() {
     DISCO_INFO=\$(df -h / | tail -1 | awk '{print \$3 " de " \$2 " (" \$5 ")"}')
     DB_SIZE=\$(sudo -u postgres psql -d cgnat_logs -t -c "SELECT pg_size_pretty(pg_database_size('cgnat_logs'));" 2>/dev/null | xargs)
     TOTAL_CLIENTES=\$(sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM clientes;" 2>/dev/null | xargs)
-    LOGS_HOJE=\$(sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM cgnat_logs WHERE DATE(data_hora) = CURRENT_DATE;" 2>/dev/null | xargs)
-    TOTAL_LOGS=\$(sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM cgnat_logs;" 2>/dev/null | xargs)
+    LOGS_HOJE=\$(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM cgnat_logs WHERE data_hora >= CURRENT_DATE AND data_hora < CURRENT_DATE + INTERVAL '1 day';" 2>/dev/null | xargs)
+    TOTAL_LOGS=\$(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT total FROM vw_cgnat_logs_count;" 2>/dev/null | xargs)
     ULTIMA_STATS=\$(tail -5 /var/log/cgnat/parser.log 2>/dev/null | grep "Stats:" | tail -1)
     
     MENSAGEM=\$(gerar_mensagem "RESUMO" "\$DB_SIZE" "\$TOTAL_CLIENTES" "\$DISCO_INFO" "\$LOGS_HOJE" "\$TOTAL_LOGS" "\$ULTIMA_STATS")
