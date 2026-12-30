@@ -520,6 +520,18 @@ sudo -u postgres psql -c "CREATE DATABASE cgnat_logs OWNER cgnat_parser;" 2>/dev
 sudo -u postgres psql -c "GRANT ALL PRIVILEGES ON DATABASE cgnat_logs TO cgnat_parser;" 2>/dev/null || true
 sudo -u postgres psql -c "GRANT ALL PRIVILEGES ON DATABASE cgnat_logs TO cgnat_admin;" 2>/dev/null || true
 sudo -u postgres psql -d cgnat_logs -c "CREATE EXTENSION IF NOT EXISTS dblink;" 2>/dev/null || true
+mkdir -p /etc/cgnat
+cat > /etc/cgnat/db.env << EOF
+DB_HOST=localhost
+DB_NAME=cgnat_logs
+DB_USER=cgnat_parser
+DB_PASS_PARSER='${DB_PASS_PARSER}'
+DB_USER_ADMIN=cgnat_admin
+DB_PASS_CGNAT='${DB_PASS_CGNAT}'
+EOF
+chmod 600 /etc/cgnat/db.env
+chown root:root /etc/cgnat/db.env
+
 
 print_success "Usuários e banco criados"
 
@@ -3256,7 +3268,7 @@ chown -R postgres:postgres "$BACKUP_DIR" && chmod -R 755 "$BACKUP_DIR"
 
 export PGPASSWORD="$DB_PASS"
 
-# 1. Backup diário APENAS das tabelas cadastrais + partição do mês atual (com compressão ZSTD nativa)
+# 1. Backup diário APENAS das tabelas cadastrais + partição do mês atual (com compressão custom zlib nível 6)
 ARQ_DIARIO="$BACKUP_DIR/diario/cgnat_ativo_${DATE}.dump"
 /usr/bin/pg_dump -h localhost -U $DB_USER -d $DB_NAME -Fc -Z 6 \
     -t clientes -t historico_ipv6 -t lgpd_audit -t usuarios -t lgpd_alertas -t pppoe_sessoes \
@@ -3650,6 +3662,10 @@ echo "  🔧 RECUPERANDO POSTGRESQL CGNAT"
 echo "  Data: $(date)"
 echo "========================================"
 
+if [ -f /etc/cgnat/db.env ]; then
+    source /etc/cgnat/db.env
+fi
+
 # 1. Parar serviços
 echo "1. Parando serviços..."
 systemctl stop cgnat-parser 2>/dev/null
@@ -3703,8 +3719,8 @@ if pg_lsclusters 2>/dev/null | grep -q "15.*online"; then
     echo "7. Verificando usuários..."
     sudo -u postgres psql -c "SELECT 1 FROM pg_user WHERE usename='cgnat_admin';" 2>/dev/null | grep -q 1 || {
         echo "  🔄 Recriando usuários..."
-        sudo -u postgres psql -c "CREATE USER cgnat_parser WITH PASSWORD 'Wbt@07717125';" 2>/dev/null
-        sudo -u postgres psql -c "CREATE USER cgnat_admin WITH PASSWORD 'Wbt@07717125';" 2>/dev/null
+        sudo -u postgres psql -c "CREATE USER cgnat_parser WITH PASSWORD '${DB_PASS_PARSER}';" 2>/dev/null
+        sudo -u postgres psql -c "CREATE USER cgnat_admin WITH PASSWORD '${DB_PASS_CGNAT}';" 2>/dev/null
         sudo -u postgres psql -c "CREATE DATABASE cgnat_logs OWNER cgnat_parser;" 2>/dev/null
         sudo -u postgres psql -c "GRANT ALL PRIVILEGES ON DATABASE cgnat_logs TO cgnat_parser;" 2>/dev/null
         sudo -u postgres psql -c "GRANT ALL PRIVILEGES ON DATABASE cgnat_logs TO cgnat_admin;" 2>/dev/null
@@ -3752,9 +3768,6 @@ fi
 EOF
 
 chmod +x /usr/local/bin/verificar_pipe.sh
-
-# Adicionar ao crontab (a cada minuto)
-(crontab -l 2>/dev/null; echo "* * * * * /usr/local/bin/verificar_pipe.sh") | crontab -
 
 print_success "✅ Monitor do pipe configurado (verifica a cada minuto)"
 
