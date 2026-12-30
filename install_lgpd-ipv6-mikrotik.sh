@@ -480,7 +480,7 @@ sudo -u postgres psql -c "GRANT ALL PRIVILEGES ON DATABASE cgnat_logs TO cgnat_s
 sudo -u postgres psql -c "GRANT ALL PRIVILEGES ON DATABASE cgnat_logs TO cgnat_admin;" 2>/dev/null || true
 sudo -u postgres psql -d cgnat_logs -c "CREATE EXTENSION IF NOT EXISTS dblink;" 2>/dev/null || true
 
-# 10.6 Criar arquivo de ambiente com credenciais
+# 10.1 Criar arquivo de ambiente com credenciais
 cat > /etc/cgnat/db.env << EOF
 # ============================================================
 # CREDENCIAIS DO BANCO CGNAT
@@ -763,7 +763,11 @@ SET ipv6_prefix = t.ipv6_prefix,
     ipv6_atualizado = NOW(),
     ip_privado = CASE WHEN t.ip_privado <> '0.0.0.0' THEN t.ip_privado::inet ELSE c.ip_privado END
 FROM temp_leases t
-WHERE c.login = t.login;
+WHERE c.login = t.login
+AND (
+    c.ipv6_prefix IS DISTINCT FROM t.ipv6_prefix
+    OR (t.ip_privado <> '0.0.0.0' AND c.ip_privado IS DISTINCT FROM t.ip_privado::inet)
+);
 
 INSERT INTO clientes (login, nome, ip_privado, ipv6_prefix, ipv6_address, ipv6_atualizado, ativo)
 SELECT
@@ -1170,6 +1174,9 @@ $db = getDBConnection();
 $stmt = $db->query("SELECT COUNT(*) FROM historico_ipv6");
 $total_logs = $stmt->fetchColumn();
 
+$stmt = $db->query("SELECT COUNT(DISTINCT ipv6_prefix) FROM historico_ipv6 WHERE ativo = TRUE");
+$ipv6_ativos = $stmt->fetchColumn();
+
 $stmt = $db->query("SELECT COUNT(*) FROM clientes");
 $total_clientes = $stmt->fetchColumn();
 
@@ -1226,7 +1233,7 @@ include 'menu.php';
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>LGPD IPv6 - Início</title>
+    <title>MIKROTIK LGPD IPv6 - Início</title>
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
@@ -1340,7 +1347,7 @@ include 'menu.php';
 
         .cards {
             display: grid;
-            grid-template-columns: repeat(4, 1fr);
+            grid-template-columns: repeat(5, 1fr);
             gap: 20px;
             margin-bottom: 30px;
         }
@@ -1464,6 +1471,10 @@ include 'menu.php';
             <div class="card card-vermelho">
                 <div class="numero" id="total_logs"><?php echo number_format($total_logs); ?></div>
                 <div class="label">📊 Registros Histórico IPv6</div>
+            </div>
+            <div class="card card-verde">
+                <div class="numero"><?php echo number_format($ipv6_ativos); ?></div>
+                <div class="label">🌐 Prefixos /56 Ativos</div>
             </div>
             <div class="card card-amarelo">
                 <div class="numero"><?php echo number_format($total_clientes); ?></div>
@@ -2316,6 +2327,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     if ($id == $_SESSION['user_id']) { $mensagem = "❌ Não pode desativar a si mesmo!"; $mensagem_tipo = 'danger'; }
                     else { $stmt = $db->prepare("UPDATE usuarios SET ativo = false WHERE id = ?"); $stmt->execute([$id]); $mensagem = "✅ Desativado!"; $mensagem_tipo = 'success'; }
                     break;
+                case 'excluir_usuario':
+                    $id = (int)($_POST['id'] ?? 0);
+                    if ($id <= 0 || $id == $_SESSION['user_id']) { $mensagem = "❌ Operação não permitida!"; $mensagem_tipo = 'danger'; }
+                    else {
+                        $sc = $db->prepare("SELECT usuario FROM usuarios WHERE id = ?"); $sc->execute([$id]);
+                        if ($sc->fetchColumn() === 'admin') { $mensagem = "❌ Usuário admin protegido!"; $mensagem_tipo = 'danger'; }
+                        else { $stmt = $db->prepare("DELETE FROM usuarios WHERE id = ?"); $stmt->execute([$id]); $mensagem = "✅ Usuário excluído!"; $mensagem_tipo = 'success'; }
+                    }
+                    break;
                 case 'ativar_usuario':
                     $id = $_POST['id'] ?? 0;
                     $stmt = $db->prepare("UPDATE usuarios SET ativo = true WHERE id = ?"); $stmt->execute([$id]); $mensagem = "✅ Ativado!"; $mensagem_tipo = 'success';
@@ -2410,7 +2430,7 @@ include 'menu.php';
                             <form method="POST" style="display:inline;"><input type="hidden" name="acao" value="ativar_usuario"><input type="hidden" name="id" value="<?php echo $user['id']; ?>"><button type="submit" class="btn btn-success btn-sm">Ativar</button></form>
                             <?php endif; ?>
                         <?php else: ?><span style="color:#888;font-size:12px;">Protegido</span><?php endif; ?>
-                        <button class="btn btn-warning btn-sm" onclick="abrirModalAlterarSenha(<?php echo $user['id']; ?>, '<?php echo htmlspecialchars($user['usuario']); ?>')">🔑 Senha</button>
+                        <button class="btn btn-warning btn-sm" onclick="abrirModalAlterarSenha(<?php echo $user['id']; ?>, '<?php echo htmlspecialchars($user['usuario']); ?>')">🔑 Senha</button><?php if (!$is_admin && $user['id'] != $_SESSION['user_id']): ?> <form method="POST" style="display:inline;" onsubmit="return confirm('Excluir usuário permanentemente?');"><input type="hidden" name="acao" value="excluir_usuario"><input type="hidden" name="id" value="<?php echo $user['id']; ?>"><button type="submit" class="btn btn-danger btn-sm">🗑️ Excluir</button></form><?php endif; ?>
                     </td>
                 </tr>
                 <?php endforeach; else: ?>
@@ -2528,8 +2548,8 @@ fi
 print_header "16. CONFIGURANDO CRONJOBS"
 
 cat > /tmp/crontab_cgnat << 'EOF'
-* * * * * /usr/local/bin/sync_ipv6_mikrotik.sh >> /var/log/cgnat/sync_ipv6.log 2>&1
-*/2 * * * * /usr/local/bin/sync_mkauth.sh >> /var/log/cgnat/sync_mkauth.log 2>&1
+* * * * * /usr/bin/flock -n /var/run/sync_ipv6.lock /usr/local/bin/sync_ipv6_mikrotik.sh >> /var/log/cgnat/sync_ipv6.log 2>&1
+*/2 * * * * /usr/bin/flock -n /var/run/sync_mkauth.lock /usr/local/bin/sync_mkauth.sh >> /var/log/cgnat/sync_mkauth.log 2>&1
 0 2 * * * /usr/local/bin/backup_cgnat.sh >> /var/log/cgnat/backup.log 2>&1
 0 8 * * * /usr/local/bin/monitor_disco.sh >> /var/log/cgnat/disco.log 2>&1
 0 */6 * * * /usr/local/bin/check_space.sh
@@ -2858,47 +2878,95 @@ NC='\033[0m'
 BOLD='\033[1m'
 
 show_dashboard() {
+    STATS_DB=$(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -A -F'|' -c "
+        SELECT
+            (SELECT COUNT(*) FROM historico_ipv6),
+            (SELECT COUNT(*) FROM historico_ipv6 WHERE ativo = TRUE),
+            COALESCE((SELECT TO_CHAR(MAX(atualizado_em), 'YYYY-MM-DD HH24:MI:SS') FROM historico_ipv6 WHERE ativo = TRUE), ''),
+            pg_size_pretty(pg_database_size('cgnat_logs')),
+            (SELECT COUNT(*) FROM clientes),
+            (SELECT COUNT(*) FROM clientes WHERE ativo = true),
+            (SELECT COUNT(*) FROM clientes WHERE ipv6_prefix IS NOT NULL AND ipv6_prefix <> ''),
+            COALESCE((SELECT n_live_tup || ':' || n_dead_tup || ':' || COALESCE(round(n_dead_tup::numeric / NULLIF(n_live_tup, 0) * 100, 2), 0) FROM pg_stat_all_tables WHERE schemaname = 'public' AND relname = 'historico_ipv6'), '0:0:0')
+    " 2>/dev/null)
+
+    IFS='|' read -r TOTAL_HIST ATIVOS_HIST ULTIMO_SYNC DB_SIZE TOT_CLI ATI_CLI IPV6_CLI AV_DATA <<< "$STATS_DB"
+    IFS=':' read -r VIVOS MORTOS PERC <<< "$AV_DATA"
+
+    DISCO_LINE=$(df -Ph / | awk 'NR==2 {print $3 " de " $2 " (" $5 ")"}')
+    DISCO_PERC=$(df -P / | awk 'NR==2 {print $5}' | tr -d '%')
+    SHM_LINE=$(df -Ph /dev/shm | awk 'NR==2 {print $3 " de " $2 " (" $5 ")"}')
+
     clear
     echo "==============================================================================="
-    echo "               🌐 DASHBOARD IPv6 MIKROTIK - $(date '+%d/%m/%Y %H:%M:%S')"
+    echo "          🌐 DASHBOARD IPv6 MIKROTIK LGPD - $(date '+%d/%m/%Y %H:%M:%S')"
     echo "==============================================================================="
     echo ""
 
     echo -e "${CYAN}🔹 SERVIÇOS:${NC}"
-    for svc in postgresql@15-main apache2 cron; do
-        if systemctl is-active --quiet "$svc" 2>/dev/null; then
-            echo -e "  ${GREEN}✅${NC} $svc: rodando"
+    for SVC in "postgresql@15-main:postgresql@15-main" "apache2:apache2" "cron:cron (sync IPv6)"; do
+        UNIT="${SVC%%:*}"
+        LABEL="${SVC##*:}"
+        if systemctl is-active --quiet "$UNIT" 2>/dev/null; then
+            echo -e "  ${GREEN}✅${NC} ${LABEL}: rodando"
         else
-            echo -e "  ${RED}❌${NC} $svc: PARADO!"
+            echo -e "  ${RED}❌${NC} ${LABEL}: PARADO!"
         fi
     done
     echo ""
 
     echo -e "${CYAN}🔹 HISTÓRICO IPv6:${NC}"
-    TOTAL_HIST=$(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM historico_ipv6;" 2>/dev/null | xargs)
-    ATIVOS_HIST=$(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM historico_ipv6 WHERE ativo = TRUE;" 2>/dev/null | xargs)
-    ULTIMO_SYNC=$(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT MAX(atualizado_em) FROM historico_ipv6;" 2>/dev/null | xargs)
-    
     echo -e "  ${MAGENTA}📊${NC} Total de registros: ${BOLD}${TOTAL_HIST:-0}${NC}"
     echo -e "  ${MAGENTA}🟢${NC} Prefixos ativos agora: ${BOLD}${ATIVOS_HIST:-0}${NC}"
     [ -n "$ULTIMO_SYNC" ] && echo -e "  ${MAGENTA}🕐${NC} Última atualização MikroTik: ${ULTIMO_SYNC}"
     echo ""
 
     echo -e "${CYAN}🔹 ESPAÇO:${NC}"
-    echo -e "  ${MAGENTA}💾${NC} Disco: $(df -Ph / | awk 'NR==2 {print $3 " de " $2 " (" $5 ")"}')"
-    echo -e "  ${MAGENTA}💾${NC} /dev/shm: $(df -Ph /dev/shm | awk 'NR==2 {print $3 " de " $2 " (" $5 ")"}')"
-    DB_SIZE=$(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT pg_size_pretty(pg_database_size('cgnat_logs'));" 2>/dev/null | xargs)
+    echo -e "  ${MAGENTA}💾${NC} Disco: ${DISCO_LINE}"
+    echo -e "  ${MAGENTA}💾${NC} /dev/shm: ${SHM_LINE}"
     echo -e "  ${MAGENTA}🗄️${NC} Banco: ${DB_SIZE:-N/A}"
     echo ""
 
-    echo -e "${CYAN}🔹 CLIENTES:${NC}"
-    echo -e "  ${MAGENTA}👥${NC} Total: $(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM clientes;" 2>/dev/null | xargs || echo 0)"
-    echo -e "  ${MAGENTA}👥${NC} Ativos: $(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM clientes WHERE ativo = true;" 2>/dev/null | xargs || echo 0)"
-    echo -e "  ${MAGENTA}🌐${NC} Com IPv6: $(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -c "SELECT COUNT(*) FROM clientes WHERE ipv6_prefix IS NOT NULL AND ipv6_prefix <> '';" 2>/dev/null | xargs || echo 0)"
+    echo -e "${CYAN}🔹 AUTOVACUUM:${NC}"
+    if [ "${VIVOS:-0}" -gt 0 ]; then
+        if [ "$PERC" = "0.00" ] || [ "$PERC" = "0" ] || [ -z "$PERC" ]; then
+            echo -e "  ${GREEN}✅${NC} historico_ipv6: ${VIVOS} vivos, 0 mortos"
+        else
+            echo -e "  ${YELLOW}⚠️${NC} historico_ipv6: ${VIVOS} vivos, ${MORTOS} mortos (${PERC}%)"
+        fi
+    else
+        echo -e "  ${YELLOW}⚠️${NC} Aguardando estatísticas..."
+    fi
     echo ""
 
+    echo -e "${CYAN}🔹 CLIENTES:${NC}"
+    echo -e "  ${MAGENTA}👥${NC} Total: ${TOT_CLI:-0}"
+    echo -e "  ${MAGENTA}👥${NC} Ativos: ${ATI_CLI:-0}"
+    echo -e "  ${MAGENTA}🌐${NC} Com IPv6: ${IPV6_CLI:-0}"
+    echo ""
+
+    echo -e "${CYAN}🔹 ALERTAS:${NC}"
+    ALERTA=0
+    if [ -n "$DISCO_PERC" ] && [ "$DISCO_PERC" -gt 80 ]; then
+        echo -e "  ${RED}⚠️${NC} Disco em ${DISCO_PERC}%"
+        ALERTA=1
+    fi
+    if [ -f /var/log/cgnat/sync_ipv6.log ]; then
+        ERRORS=$(tail -50 /var/log/cgnat/sync_ipv6.log 2>/dev/null | grep -ciE "error|traceback|failed")
+        if [ "$ERRORS" -gt 0 ]; then
+            echo -e "  ${RED}⚠️${NC} ${ERRORS} falhas recentes em sync_ipv6.log"
+            ALERTA=1
+        fi
+    fi
+    if [ $ALERTA -eq 0 ]; then
+        echo -e "  ${GREEN}✅${NC} Nenhum erro"
+    fi
+
+    echo ""
     echo "==============================================================================="
     echo "  🔄 Atualiza a cada 5 segundos | Ctrl+C para sair"
+    echo ""
+    echo "  ✅ Para retornar ao Dashboard use o comando : monitor_cgnat.sh"
     echo "==============================================================================="
 }
 
@@ -2908,7 +2976,10 @@ while true; do
 done
 EOF
 chmod +x /usr/local/bin/monitor_cgnat.sh
-print_success "Script de monitoramento criado"
+
+grep -q "monitor_cgnat.sh" /root/.bashrc || echo '[[ $- == *i* ]] && /usr/local/bin/monitor_cgnat.sh' >> /root/.bashrc
+
+print_success "Script de monitoramento criado e ativado no login SSH"
 
 # 17.7 Script de alerta Telegram e resumo diário
 print_header "17.7. CRIANDO SCRIPT DE ALERTAS TELEGRAM"
