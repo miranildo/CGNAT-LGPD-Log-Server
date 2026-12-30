@@ -2981,6 +2981,26 @@ grep -q "monitor_cgnat.sh" /root/.bashrc || echo '[[ $- == *i* ]] && /usr/local/
 
 print_success "Script de monitoramento criado e ativado no login SSH"
 
+# 17.6.1 Configurar login automático no tty1
+mkdir -p /etc/systemd/system/getty@tty1.service.d/
+
+cat > /etc/systemd/system/getty@tty1.service.d/override.conf << 'EOF'
+[Service]
+ExecStart=
+ExecStart=-/sbin/agetty --autologin root --noclear %I $TERM
+Type=idle
+EOF
+
+systemctl daemon-reload
+print_success "Login automático configurado no tty1"
+
+# 17.6.2 Reiniciar getty
+systemctl restart getty@tty1.service
+
+print_success "✅ Monitor configurado no console físico!"
+
+print_header "INICIANDO MONITORAMENTO"
+
 # 17.7 Script de alerta Telegram e resumo diário
 print_header "17.7. CRIANDO SCRIPT DE ALERTAS TELEGRAM"
 
