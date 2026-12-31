@@ -2,7 +2,7 @@
 # ============================================================
 # SCRIPT DE INSTALAÇÃO - SISTEMA LGPD IPv6 Only VERSÃO 1.0
 # ============================================================
-# Versão: 1.0 - Debian 13 x64 - 22/12/2026
+# Versão: 1.0 - Debian 13 x64 - 30/12/2026
 # Autor: WEBLINE TELECOM - Sistema LGPD IPv6 Only - João Pessoa/PB
 # Router: Cisco ASR-1001X
 # ============================================================
