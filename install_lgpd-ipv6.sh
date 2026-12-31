@@ -2440,10 +2440,26 @@ log "Backup finalizado"
 BACKUP
 chmod +x /usr/local/bin/backup_cgnat.sh
 
-# Script de Manutenção Mensal (Cria partições futuras e compacta estatísticas)
+# Script de Manutenção Mensal (Cria partições futuras e compacta/arquiva meses fechados)
 cat > /usr/local/bin/manutencao_cgnat.sh << 'MANUT'
 #!/bin/bash
-cd /tmp && sudo -u postgres psql -d cgnat_logs << 'EOF'
+# ============================================================
+# CONFIGURAÇÃO DE RETENÇÃO ONLINE NO BANCO:
+# 0 = Compacta e arquiva todo mês fechado no dia 1º às 03:00
+# 1 = Mantém o mês atual + 1 mês anterior online no banco
+# 2 = Mantém o mês atual + 2 meses anteriores online no banco
+# ============================================================
+MESES_MANTER_ONLINE=0
+
+LOG_FILE="/var/log/cgnat/manutencao.log"
+BACKUP_DIR="/backup/cgnat/mensal"
+mkdir -p "$BACKUP_DIR"
+
+echo "========================================" >> "$LOG_FILE"
+echo "$(date '+%Y-%m-%d %H:%M:%S') - Iniciando manutenção mensal (Retenção online: ${MESES_MANTER_ONLINE} mês(es) anterior(es))..." >> "$LOG_FILE"
+
+# 1. Garantir partições futuras (0 a 6 meses)
+cd /tmp && sudo -u postgres psql -d cgnat_logs << 'EOFSQL' >> "$LOG_FILE" 2>&1
 DO $$
 DECLARE
     mes_futuro DATE;
@@ -2458,11 +2474,38 @@ BEGIN
         IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE tablename = nome_particao) THEN
             EXECUTE format('CREATE TABLE %I PARTITION OF cgnat_logs FOR VALUES FROM (%L) TO (%L) WITH (fillfactor = 100)',
                 nome_particao, to_char(mes_futuro, 'YYYY-MM-DD'), to_char(mes_seguinte, 'YYYY-MM-DD'));
+            RAISE NOTICE 'Partição % criada', nome_particao;
         END IF;
     END LOOP;
 END $$;
-VACUUM ANALYZE cgnat_logs;
-EOF
+EOFSQL
+
+# 2. Calcular limite de corte e compactar/arquivar partições antigas
+MES_CORTE=$(date -d "$(date +%Y-%m-01) - ${MESES_MANTER_ONLINE} months" +%Y_%m)
+PARTICOES=$(cd /tmp && sudo -u postgres psql -d cgnat_logs -t -A -c "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename ~ '^cgnat_logs_[0-9]{4}_[0-9]{2}$' AND tablename < 'cgnat_logs_${MES_CORTE}' ORDER BY tablename;")
+
+for PART in $PARTICOES; do
+    DUMP_FILE="${BACKUP_DIR}/${PART}.dump"
+    echo "$(date '+%Y-%m-%d %H:%M:%S') - Compactando ${PART} para ${DUMP_FILE}..." >> "$LOG_FILE"
+
+    if cd /tmp && sudo -u postgres pg_dump -d cgnat_logs -t "$PART" -Fc -Z 6 -f "$DUMP_FILE" >> "$LOG_FILE" 2>&1; then
+        if sudo -u postgres pg_restore --list "$DUMP_FILE" >/dev/null 2>&1 && [ -s "$DUMP_FILE" ]; then
+            TAM=$(du -h "$DUMP_FILE" | cut -f1)
+            echo "$(date '+%Y-%m-%d %H:%M:%S') - Backup ${PART} validado (${TAM}). Removendo partição online..." >> "$LOG_FILE"
+            cd /tmp && sudo -u postgres psql -d cgnat_logs -c "DROP TABLE IF EXISTS ${PART};" >> "$LOG_FILE" 2>&1
+        else
+            echo "$(date '+%Y-%m-%d %H:%M:%S') - ERRO: Falha na validação de ${DUMP_FILE}. Partição mantida online!" >> "$LOG_FILE"
+        fi
+    else
+        echo "$(date '+%Y-%m-%d %H:%M:%S') - ERRO ao gerar dump de ${PART}. Partição mantida online!" >> "$LOG_FILE"
+    fi
+done
+
+# 3. Atualizar estatísticas e sincronizar contador instantâneo
+cd /tmp && sudo -u postgres psql -d cgnat_logs -c "ANALYZE cgnat_logs;" >> "$LOG_FILE" 2>&1
+cd /tmp && sudo -u postgres psql -d cgnat_logs -c "UPDATE cgnat_stats SET total_logs = (SELECT COUNT(*) FROM cgnat_logs) WHERE id = 1;" >> "$LOG_FILE" 2>&1 || true
+
+echo "$(date '+%Y-%m-%d %H:%M:%S') - Manutenção mensal concluída!" >> "$LOG_FILE"
 MANUT
 chmod +x /usr/local/bin/manutencao_cgnat.sh
 
