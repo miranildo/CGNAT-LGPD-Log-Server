@@ -2,7 +2,7 @@
 # ============================================================
 # SCRIPT DE INSTALAÇÃO - SISTEMA CGNAT LGPD VERSÃO 1.1
 # ============================================================
-# Versão: 1.1 - Debian 13 x64 - 20/12/2026
+# Versão: 1.1 - Debian 13 x64 - 30/12/2026
 # Autor: WEBLINE TELECOM - Sistema CGNAT - João Pessoa/PB
 # Router: Cisco ASR-1001X
 # ============================================================
