@@ -2,7 +2,7 @@
 # ======================================================================
 # SCRIPT DE INSTALAÇÃO - SISTEMA LGPD IPv6 Only VERSÃO MIKROTIK 1.0
 # ======================================================================
-# Versão: 1.0 - Debian 13 x64 - 27/12/2026
+# Versão: 1.0 - Debian 13 x64 - 30/12/2026
 # Autor: WEBLINE TELECOM - Sistema LGPD IPv6 Only  - João Pessoa/PB
 # Router: RouterOs v7 - Mikrotik
 # ======================================================================
